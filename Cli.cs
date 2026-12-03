@@ -12,6 +12,8 @@ public sealed class CliOptions
     public bool NoteFromGit;
     /// <summary>upload: upload even when a mod's DLLs look older than its Defs or code (<see cref="BuiltDllCheck"/>).</summary>
     public bool AllowStaleDlls;
+    /// <summary>upload: rebuild a mod's projects under Source when its DLLs look out of date, then package it again.</summary>
+    public bool RebuildStaleDlls;
     /// <summary>upload: one SteamCMD login for the whole batch; check each upload by downloading it back.</summary>
     public bool OneSession, Verify;
     /// <summary>ci-setup: replace an existing workflow file.</summary>
@@ -131,6 +133,8 @@ public static class Cli
           --run-after            run the after-upload command set in the window for this mods folder
           --allow-stale-dlls     upload even when a mod's DLLs look older than its Defs or code
                                  (a type the Defs name is missing, or Source changed after the build)
+          --rebuild-stale-dlls   then rebuild the mod's projects under Source first (dotnet build) and
+                                 package it again (also Options > Uploading in the window)
 
         Every upload run's output is also saved with the window's past logs (the newest 50 are kept).
 
@@ -183,6 +187,7 @@ public static class Cli
                 case "--announce": o.Announce = true; break;
                 case "--note-from-git": o.NoteFromGit = true; break;
                 case "--allow-stale-dlls": o.AllowStaleDlls = true; break;
+                case "--rebuild-stale-dlls": o.RebuildStaleDlls = true; break;
                 case "--one-session": o.OneSession = true; break;
                 case "--verify": o.Verify = true; break;
                 case "--force": o.Force = true; break;
@@ -219,7 +224,7 @@ public static class Cli
         }
         if (o.NoCopy && o.Command != "game-version") { o.Error = "--no-copy only goes with \"game-version\"."; return o; }
         if ((o.PushTags || o.RunAfter) && o.Command != "upload") { o.Error = "--push-tags and --run-after only go with \"upload\"."; return o; }
-        if (o.AllowStaleDlls && o.Command != "upload") { o.Error = "--allow-stale-dlls only goes with \"upload\"."; return o; }
+        if ((o.AllowStaleDlls || o.RebuildStaleDlls) && o.Command != "upload") { o.Error = "--allow-stale-dlls and --rebuild-stale-dlls only go with \"upload\"."; return o; }
         if (o.PushTags && !o.Tag) { o.Error = "--push-tags goes with --tag (it pushes the tags that makes)."; return o; }
         if (o.Markdown && o.Command != "list") { o.Error = "--markdown only goes with \"list\"."; return o; }
         if (o.Csv && o.Command is not ("list" or "history")) { o.Error = "--csv only goes with \"list\" or \"history\"."; return o; }
@@ -753,7 +758,8 @@ public static class Cli
         {
             PageEdits = m => WorkshopPage.Get(m.Dir),
             NoteOverride = m => notes.GetValueOrDefault(m),
-            UploadStaleDlls = o.AllowStaleDlls ? (_, _) => true : null,
+            UploadStaleDlls = o.AllowStaleDlls ? (_, _, _) => StaleDllChoice.UploadAnyway : null,
+            RebuildStaleDlls = o.RebuildStaleDlls || settings?.RebuildStaleDlls == true,
             HistoryFile = historyFile,
             ManifestDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(historyFile))!, "manifests"),
             SentDescriptions = sentDescriptions,

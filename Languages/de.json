@@ -107,6 +107,8 @@
     "Change&log": "Change&log",
     "Change...": "Ändern...",
     "Check each upload by downloading it back from Steam and comparing the files": "Jeden Upload prüfen, indem er von Steam zurückgeladen und die Dateien verglichen werden",
+    "Rebuild out-of-date DLLs before uploading, without asking": "Veraltete DLLs vor dem Upload ohne Nachfrage neu bauen",
+    "When a mod's DLLs are older than its code, or miss a type its Defs name, each project under its Source folder is built with \"dotnet build -c Release\" and the mod is packaged again. Off, the upload asks first.": "Wenn die DLLs einer Mod älter als ihr Code sind oder ein Typ fehlt, den ihre Defs nennen, wird jedes Projekt im Source-Ordner mit \"dotnet build -c Release\" gebaut und die Mod neu gepackt. Aus: Der Upload fragt vorher.",
     "Check everything and build the upload, but send nothing to Steam": "Alles prüfen und den Upload erstellen, aber nichts an Steam senden",
     "Check for a newer version at start-up": "Beim Start nach einer neueren Version suchen",
     "Check now": "Jetzt prüfen",

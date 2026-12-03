@@ -80,10 +80,16 @@ public sealed class Publisher
     public Func<ModInfo, PackageDiff, bool>? UploadUnchanged { get; set; }
 
     /// <summary>
-    /// Asked when the package's DLLs look older than the mod's Defs or code (<see cref="BuiltDllCheck"/>): true uploads
-    /// anyway, false stops the mod. Null stops it.
+    /// Asked when the package's DLLs look older than the mod's Defs or code (<see cref="BuiltDllCheck"/>), with why and
+    /// whether a rebuild can be offered. Null stops the mod.
     /// </summary>
-    public Func<ModInfo, IReadOnlyList<string>, bool>? UploadStaleDlls { get; set; }
+    public Func<ModInfo, IReadOnlyList<string>, bool, StaleDllChoice>? UploadStaleDlls { get; set; }
+
+    /// <summary>Rebuild out-of-date DLLs without asking (Options > Uploading; --rebuild-stale-dlls).</summary>
+    public bool RebuildStaleDlls { get; init; }
+
+    /// <summary>Rebuilds a mod's projects; <see cref="ModRebuild.RunAsync"/> unless a test puts its own here.</summary>
+    public Func<string, Action<string>, CancellationToken, Task<bool>> Rebuilder { get; init; } = ModRebuild.RunAsync;
     /// <summary>When set, a description sent with an upload is remembered here (<see cref="DescriptionSync"/>).</summary>
     public string? SentDescriptions { get; init; }
     /// The git branch, tag or commit to package instead of HEAD (git packaging only); null packages HEAD. The version
@@ -328,7 +334,8 @@ public sealed class Publisher
     /// (a dry run, a failed check, an unchanged package the user skipped), else the prepared upload. The package is
     /// removed unless a prepared upload is returned.
     /// </summary>
-    async Task<(PublishResult? Done, Prepared? Item)> PrepareAsync(ModInfo m, bool upload, CancellationToken ct)
+    /// <param name="rebuilt">The mod was just rebuilt for out-of-date DLLs, so it is not rebuilt again.</param>
+    async Task<(PublishResult? Done, Prepared? Item)> PrepareAsync(ModInfo m, bool upload, CancellationToken ct, bool rebuilt = false)
     {
         At("Reading changelog...", 5);
         var typed = NoteOverride?.Invoke(m);
@@ -392,7 +399,17 @@ public sealed class Publisher
             foreach (var f in dlls.Where(f => f.Level == DllCheckLevel.Warn)) Say("Warning: " + f.Message);
             if (stale.Count > 0)
             {
-                if (UploadStaleDlls?.Invoke(m, stale) != true) return (new PublishResult(false, BuiltDllCheck.StopMessage(stale)), null);
+                var canRebuild = !rebuilt && !FromRef && BuiltDllCheck.Projects(m.Dir).Count > 0;
+                var choice = canRebuild && RebuildStaleDlls ? StaleDllChoice.Rebuild : UploadStaleDlls?.Invoke(m, stale, canRebuild) ?? StaleDllChoice.Stop;
+                if (choice == StaleDllChoice.Rebuild && canRebuild)
+                {
+                    foreach (var s in stale) Say("Out of date: " + s + ".");
+                    if (!await Rebuilder(m.Dir, Say, ct)) return (new PublishResult(false, "The rebuild failed, so nothing was uploaded. Why is in the log above."), null);
+                    // Package again from the start, so the new DLLs are what is checked and sent. This package is removed below.
+                    return await PrepareAsync(m, upload, ct, rebuilt: true);
+                }
+                if (choice != StaleDllChoice.UploadAnyway)
+                    return (new PublishResult(false, rebuilt ? "The DLLs are still out of date after rebuilding: " + string.Join("; ", stale) + "." : BuiltDllCheck.StopMessage(stale)), null);
                 foreach (var s in stale) Say("Warning (uploading anyway): " + s + ".");
             }
             var secrets = SecretScan.Find(stage, report.Files);
