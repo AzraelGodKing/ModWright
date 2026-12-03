@@ -58,7 +58,7 @@ public static class BuiltDllCheck
 
     /// <summary>The upload's stop message for the Block findings.</summary>
     public static string StopMessage(IReadOnlyList<string> blocks) =>
-        "The DLLs look out of date: " + string.Join("; ", blocks) + ". Rebuild the mod (or set a build step under Options > Uploading) and upload again.";
+        "The DLLs look out of date: " + string.Join("; ", blocks) + ". Rebuild the mod (or tick Rebuild out-of-date DLLs under Options > Uploading) and upload again.";
 
     // ------------------------------------------------------------ what RimWorld loads
 
@@ -168,10 +168,10 @@ public static class BuiltDllCheck
     }
 
     /// <summary>The .csproj files under the mod's Source folder.</summary>
-    static List<string> Projects(string mod)
+    public static List<string> Projects(string mod)
     {
         var source = Path.Combine(mod, "Source");
-        return Directory.Exists(source) ? SourceFiles(source).Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)).ToList() : new();
+        return Directory.Exists(source) ? SourceFiles(source).Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList() : new();
     }
 
     static IEnumerable<string> SourceFiles(string dir)
@@ -256,3 +256,6 @@ public static class BuiltDllCheck
 
     static string Rel(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 }
+
+/// <summary>What to do about out-of-date DLLs (<see cref="BuiltDllCheck"/>) when uploading.</summary>
+public enum StaleDllChoice { Stop, UploadAnyway, Rebuild }

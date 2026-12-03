@@ -71,6 +71,7 @@ public sealed partial class MainForm : Form
     readonly CheckBox _notifyDone = new() { AutoSize = true, Text = "Show a Windows notification when an upload ends while the window is in the background" };
     readonly CheckBox _strictAbout = new() { AutoSize = true, Text = "RimWorld: About.xml warnings block the upload too" };
     readonly CheckBox _verifyUploads = new() { AutoSize = true, Text = "Check each upload by downloading it back from Steam and comparing the files" };
+    readonly CheckBox _rebuildStale = new() { AutoSize = true, Text = "Rebuild out-of-date DLLs before uploading, without asking" };
     readonly CheckBox _steamBack = new() { AutoSize = true, Text = "Bring the Steam client back &online after uploading (restarts it when SteamCMD's login took its place)" };
     Button _restartSteam = null!;
     readonly CheckBox _watchBuilds = new() { AutoSize = true, Text = "At start-up, say when the game gets a new build or beta (checked at most every 12 hours)" };

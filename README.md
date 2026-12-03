@@ -148,8 +148,14 @@ are rarely in git and a leftover build is easy to ship. The upload stops (with *
 the Defs name in the mod's own namespace (a `tabWindowClass`, a comp's `Class`, a place worker...) is in no DLL that
 game version loads, or when a DLL a project under `Source` builds is older than the newest `.cs` or `.csproj` there.
 When `Source` has a project per game version and two version folders ship the very same DLL, it warns. The mod list
-shows the same findings as warnings, and a build step (**Options > Uploading**) clears them by rebuilding first. On
-the command line `upload --allow-stale-dlls` goes on anyway.
+shows the same findings as warnings ahead of time.
+
+**Rebuild and upload** in that prompt runs `dotnet build -c Release` on each project under the mod's `Source` (their
+`OutputPath` puts the DLL in the version's `Assemblies` folder), then packages and checks the mod again. Tick **Rebuild
+out-of-date DLLs before uploading, without asking** under **Options > Uploading** to skip the prompt. A failed rebuild
+stops the upload and says why; when the installed .NET SDK is too old for a project (a 1.7 project on .NET 10 with only
+the .NET 8 SDK, say), it names the SDK to install. On the command line, `upload --rebuild-stale-dlls` rebuilds and
+`upload --allow-stale-dlls` goes on anyway.
 
 In a git repo, after a new item is created the app offers to commit its Workshop ID file, so nobody creates the item
 twice (**Options > Git & GitHub** can do it without asking). Tick **Tag each upload in git** there to tag the uploaded commit
