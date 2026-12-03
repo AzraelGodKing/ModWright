@@ -122,6 +122,7 @@ public sealed partial class MainForm
             HistoryFile = UploadHistory.DefaultFile,
             ManifestDir = PackageDiffs.DefaultDir,
             UploadUnchanged = AskUploadUnchanged,
+            UploadStaleDlls = AskUploadStaleDlls,
             SentDescriptions = DescriptionSync.DefaultFile,
             SteamCheck = Publisher.LiveSteamCheck,
             TagUpdater = _s.UpdateTags ? WorkshopTags.UpdateOnSteamAsync : null,
@@ -267,6 +268,25 @@ public sealed partial class MainForm
             Icon = TaskDialogIcon.Information,
             Buttons = { skip, upload },
             DefaultButton = skip,
+        };
+        return TaskDialog.ShowDialog(this, page) == upload;
+    }
+
+    /// <summary>Asks whether to upload a mod whose DLLs look older than its Defs or code (true = upload anyway).</summary>
+    bool AskUploadStaleDlls(ModInfo m, IReadOnlyList<string> why)
+    {
+        if (InvokeRequired) return (bool)Invoke(() => AskUploadStaleDlls(m, why));
+        var upload = new TaskDialogButton("Upload anyway");
+        var stop = new TaskDialogButton("Stop");
+        var page = new TaskDialogPage
+        {
+            Caption = Text,
+            Heading = $"{m.Name}'s DLLs look out of date",
+            Text = string.Join("\n\n", why.Select(w => "• " + w + "."))
+                + "\n\nPlayers would get the old code with the new Defs. Rebuild the mod and upload again, or set a build step under Options > Uploading so every upload builds first.",
+            Icon = TaskDialogIcon.Warning,
+            Buttons = { stop, upload },
+            DefaultButton = stop,
         };
         return TaskDialog.ShowDialog(this, page) == upload;
     }

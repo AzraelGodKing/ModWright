@@ -143,6 +143,14 @@ that is much smaller or larger than last time, or that lost many files, is warne
 since the last upload (and no Workshop page change goes with it), the app asks before uploading it again, since
 subscribers would only get the change note; the command line uploads it with a warning.
 
+Before each upload the app also checks that the mod's DLLs come from the same build as its Defs and code, since DLLs
+are rarely in git and a leftover build is easy to ship. The upload stops (with **Upload anyway** to go on) when a type
+the Defs name in the mod's own namespace (a `tabWindowClass`, a comp's `Class`, a place worker...) is in no DLL that
+game version loads, or when a DLL a project under `Source` builds is older than the newest `.cs` or `.csproj` there.
+When `Source` has a project per game version and two version folders ship the very same DLL, it warns. The mod list
+shows the same findings as warnings, and a build step (**Options > Uploading**) clears them by rebuilding first. On
+the command line `upload --allow-stale-dlls` goes on anyway.
+
 In a git repo, after a new item is created the app offers to commit its Workshop ID file, so nobody creates the item
 twice (**Options > Git & GitHub** can do it without asking). Tick **Tag each upload in git** there to tag the uploaded commit
 as `<mod folder>-v<version>`; tags stay local until you push them.

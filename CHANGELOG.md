@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0
+
+- **No more uploads with an old DLL.** Before anything is sent to Steam, the upload now checks that the mod's DLLs match its
+  Defs and code: it stops when the Defs name a type of the mod's own (a main tab, a comp, a place worker) that the
+  shipped DLL for that game version does not have, or when a DLL is older than the newest change under `Source`. Press
+  **Upload anyway** to go on, or rebuild first (a build step under Options > Uploading does it every time). It also
+  warns when 1.6 and 1.7 ship the very same DLL although each has its own project. The mod list shows the same
+  findings ahead of time, and `upload --allow-stale-dlls` overrides it on the command line.
+
 ## 2.1.1
 
 - **Update checks find new versions again.** Modwright still looked for releases under the project's old name,
