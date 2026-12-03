@@ -107,6 +107,8 @@
     "Change&log": "Список &изменений",
     "Change...": "Изменить...",
     "Check each upload by downloading it back from Steam and comparing the files": "Проверять каждую загрузку, скачивая её обратно из Steam и сравнивая файлы",
+    "Rebuild out-of-date DLLs before uploading, without asking": "Пересобирать устаревшие DLL перед загрузкой, не спрашивая",
+    "When a mod's DLLs are older than its code, or miss a type its Defs name, each project under its Source folder is built with \"dotnet build -c Release\" and the mod is packaged again. Off, the upload asks first.": "Если DLL мода старше его кода или в них нет типа, который называют его Defs, каждый проект в папке Source собирается командой \"dotnet build -c Release\", и мод упаковывается заново. Если выключено, загрузка сначала спросит.",
     "Check everything and build the upload, but send nothing to Steam": "Проверить всё и собрать загрузку, но ничего не отправлять в Steam",
     "Check for a newer version at start-up": "Проверять наличие новой версии при запуске",
     "Check now": "Проверить сейчас",

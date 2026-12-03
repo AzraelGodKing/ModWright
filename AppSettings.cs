@@ -79,6 +79,8 @@ public sealed class AppSettings
     public bool OneSession { get; set; }
     /// <summary>After each upload, download the item back from Steam and compare it with what was sent.</summary>
     public bool VerifyUploads { get; set; }
+    /// <summary>When an upload finds a mod's DLLs out of date, rebuild its projects under Source without asking.</summary>
+    public bool RebuildStaleDlls { get; set; }
     /// <summary>At start-up, look at the game's Steam branches (at most every 12 hours) and say when the game updated.</summary>
     public bool WatchGameBuilds { get; set; } = true;
     /// <summary>"account|appid" pairs whose license SteamCMD has confirmed, so the check runs once per account and game.</summary>

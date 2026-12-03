@@ -741,6 +741,8 @@ public sealed partial class MainForm
         _notifyDone.CheckedChanged += (_, _) => { _s.NotifyWhenDone = _notifyDone.Checked; _s.Save(); };
         _strictAbout.Checked = _s.StrictAboutCheck;
         _strictAbout.CheckedChanged += (_, _) => { if (_populating) return; _s.StrictAboutCheck = _strictAbout.Checked; _s.Save(); RefreshAll(); };
+        _rebuildStale.Checked = _s.RebuildStaleDlls;
+        _rebuildStale.CheckedChanged += (_, _) => { _s.RebuildStaleDlls = _rebuildStale.Checked; _s.Save(); };
         _verifyUploads.Checked = _s.VerifyUploads;
         _verifyUploads.CheckedChanged += (_, _) => { _s.VerifyUploads = _verifyUploads.Checked; _s.Save(); };
         _steamBack.Checked = _s.SteamBackOnline;
@@ -757,7 +759,10 @@ public sealed partial class MainForm
                      "The version and change note are then read from that branch."),
                 _strictAbout,
                 Hint("A missing packageId or broken XML always blocks. With this on, so does what is only a warning otherwise: no author, description or supportedVersions, " +
-                     "a dependency without a Workshop link, a load-order rule that names the mod itself or isn't a packageId.")),
+                     "a dependency without a Workshop link, a load-order rule that names the mod itself or isn't a packageId."),
+                _rebuildStale,
+                Hint("When a mod's DLLs are older than its code, or miss a type its Defs name, each project under its Source folder is built with " +
+                     "\"dotnet build -c Release\" and the mod is packaged again. Off, the upload asks first.")),
             Card("Release checklist", new Control[] { FolderTag() },
                 _checklist,
                 _checklistMust,

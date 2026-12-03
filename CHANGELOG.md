@@ -8,6 +8,10 @@
   **Upload anyway** to go on, or rebuild first (a build step under Options > Uploading does it every time). It also
   warns when 1.6 and 1.7 ship the very same DLL although each has its own project. The mod list shows the same
   findings ahead of time, and `upload --allow-stale-dlls` overrides it on the command line.
+- **Rebuild and upload.** That prompt can also rebuild the mod for you: each project under its `Source` folder is built
+  with `dotnet build -c Release`, then the mod is packaged and checked again. Tick **Rebuild out-of-date DLLs before
+  uploading, without asking** under Options > Uploading to have it happen on its own (`--rebuild-stale-dlls` on the
+  command line). When the .NET SDK on the PC is too old for a project, it says which SDK to install.
 
 ## 2.1.1
 

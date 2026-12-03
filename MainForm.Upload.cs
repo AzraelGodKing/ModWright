@@ -123,6 +123,7 @@ public sealed partial class MainForm
             ManifestDir = PackageDiffs.DefaultDir,
             UploadUnchanged = AskUploadUnchanged,
             UploadStaleDlls = AskUploadStaleDlls,
+            RebuildStaleDlls = _s.RebuildStaleDlls,
             SentDescriptions = DescriptionSync.DefaultFile,
             SteamCheck = Publisher.LiveSteamCheck,
             TagUpdater = _s.UpdateTags ? WorkshopTags.UpdateOnSteamAsync : null,
@@ -272,10 +273,11 @@ public sealed partial class MainForm
         return TaskDialog.ShowDialog(this, page) == upload;
     }
 
-    /// <summary>Asks whether to upload a mod whose DLLs look older than its Defs or code (true = upload anyway).</summary>
-    bool AskUploadStaleDlls(ModInfo m, IReadOnlyList<string> why)
+    /// <summary>Asks what to do about a mod whose DLLs look older than its Defs or code: rebuild (when it can), stop or upload anyway.</summary>
+    StaleDllChoice AskUploadStaleDlls(ModInfo m, IReadOnlyList<string> why, bool canRebuild)
     {
-        if (InvokeRequired) return (bool)Invoke(() => AskUploadStaleDlls(m, why));
+        if (InvokeRequired) return (StaleDllChoice)Invoke(() => AskUploadStaleDlls(m, why, canRebuild));
+        var rebuild = new TaskDialogButton("Rebuild and upload");
         var upload = new TaskDialogButton("Upload anyway");
         var stop = new TaskDialogButton("Stop");
         var page = new TaskDialogPage
@@ -283,12 +285,17 @@ public sealed partial class MainForm
             Caption = Text,
             Heading = $"{m.Name}'s DLLs look out of date",
             Text = string.Join("\n\n", why.Select(w => "• " + w + "."))
-                + "\n\nPlayers would get the old code with the new Defs. Rebuild the mod and upload again, or set a build step under Options > Uploading so every upload builds first.",
+                + "\n\nPlayers would get the old code with the new Defs. "
+                + (canRebuild ? "Rebuild and upload builds each project under Source, then packages the mod again (Options > Uploading can do it without asking)."
+                              : "Rebuild the mod and upload again."),
             Icon = TaskDialogIcon.Warning,
-            Buttons = { stop, upload },
-            DefaultButton = stop,
+            DefaultButton = canRebuild ? rebuild : stop,
         };
-        return TaskDialog.ShowDialog(this, page) == upload;
+        if (canRebuild) page.Buttons.Add(rebuild);
+        page.Buttons.Add(stop);
+        page.Buttons.Add(upload);
+        var picked = TaskDialog.ShowDialog(this, page);
+        return picked == rebuild ? StaleDllChoice.Rebuild : picked == upload ? StaleDllChoice.UploadAnyway : StaleDllChoice.Stop;
     }
 
     /// <summary>

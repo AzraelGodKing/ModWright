@@ -139,24 +139,91 @@ public sealed class BuiltDllCheckTests : IDisposable
         var asked = new List<string>();
         var pub = new Publisher(_repo.Root, _cfg, "steamcmd", "modder", Path.Combine(_repo.Root, "_tmp"))
         {
-            UploadStaleDlls = (_, why) => { asked.AddRange(why); return false; },
+            UploadStaleDlls = (_, why, canRebuild) => { asked.AddRange(why); Assert.False(canRebuild); return StaleDllChoice.Stop; }, // no Source to build
         };
         var stopped = await pub.RunAsync(mod, false, CancellationToken.None);
         Assert.False(stopped.Ok);
         Assert.StartsWith("The DLLs look out of date: RimWorld 1.6: the Defs name Alpha.MainTabWindow_Alpha", stopped.Message);
         Assert.Single(asked);
 
-        var anyway = new Publisher(_repo.Root, _cfg, "steamcmd", "modder", Path.Combine(_repo.Root, "_tmp")) { UploadStaleDlls = (_, _) => true };
+        var anyway = new Publisher(_repo.Root, _cfg, "steamcmd", "modder", Path.Combine(_repo.Root, "_tmp")) { UploadStaleDlls = (_, _, _) => StaleDllChoice.UploadAnyway };
         var log = new List<string>();
         anyway.Log += log.Add;
         Assert.True((await anyway.RunAsync(mod, false, CancellationToken.None)).Ok);
         Assert.Contains(log, l => l.StartsWith("Warning (uploading anyway): RimWorld 1.6"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rebuild_and_upload_builds_the_mod_then_packages_it_again(bool withoutAsking)
+    {
+        Mod();
+        _repo.Write("Alpha/Source/Alpha.csproj", "<Project/>");
+        Dll("Alpha/1.6/Assemblies/Alpha.dll", "Alpha.CompProperties_Glow");
+        Dll("Alpha/1.7/Assemblies/Alpha.dll", "Alpha.MainTabWindow_Alpha", "Alpha.CompProperties_Glow");
+        var mod = ModScanner.Scan(_repo.Root, _cfg).Single();
+        var asked = 0;
+        var built = 0;
+        var pub = new Publisher(_repo.Root, _cfg, "steamcmd", "modder", Path.Combine(_repo.Root, "_tmp"))
+        {
+            RebuildStaleDlls = withoutAsking,
+            UploadStaleDlls = (_, _, canRebuild) => { asked++; Assert.True(canRebuild); return StaleDllChoice.Rebuild; },
+            Rebuilder = (dir, _, _) =>
+            {
+                built++;
+                Dll("Alpha/1.6/Assemblies/Alpha.dll", "Alpha.MainTabWindow_Alpha", "Alpha.CompProperties_Glow", "Alpha.Fresh16");
+                Dll("Alpha/1.7/Assemblies/Alpha.dll", "Alpha.MainTabWindow_Alpha", "Alpha.CompProperties_Glow", "Alpha.Fresh17");
+                return Task.FromResult(true);
+            },
+        };
+
+        var r = await pub.RunAsync(mod, false, CancellationToken.None);
+
+        Assert.True(r.Ok, r.Message);
+        Assert.Equal(1, built);
+        Assert.Equal(withoutAsking ? 0 : 1, asked);
+    }
+
     [Fact]
-    public void The_command_line_takes_allow_stale_dlls_for_upload_only()
+    public async Task A_rebuild_that_fails_or_does_not_help_stops_the_upload()
+    {
+        Mod();
+        _repo.Write("Alpha/Source/Alpha.csproj", "<Project/>");
+        Dll("Alpha/1.6/Assemblies/Alpha.dll", "Alpha.CompProperties_Glow");
+        Dll("Alpha/1.7/Assemblies/Alpha.dll", "Alpha.MainTabWindow_Alpha", "Alpha.CompProperties_Glow");
+        var mod = ModScanner.Scan(_repo.Root, _cfg).Single();
+        Publisher With(bool ok, List<bool> offered) => new(_repo.Root, _cfg, "steamcmd", "modder", Path.Combine(_repo.Root, "_tmp"))
+        {
+            UploadStaleDlls = (_, _, canRebuild) => { offered.Add(canRebuild); return StaleDllChoice.Rebuild; },
+            Rebuilder = (_, _, _) => Task.FromResult(ok),
+        };
+
+        var failed = await With(false, new()).RunAsync(mod, false, CancellationToken.None);
+        Assert.False(failed.Ok);
+        Assert.StartsWith("The rebuild failed", failed.Message);
+
+        var offered = new List<bool>();
+        var still = await With(true, offered).RunAsync(mod, false, CancellationToken.None); // "built", but the DLL still lacks the tab
+        Assert.False(still.Ok);
+        Assert.StartsWith("The DLLs are still out of date after rebuilding: RimWorld 1.6", still.Message);
+        Assert.Equal(new[] { true, false }, offered); // never offered twice
+    }
+
+    [Fact]
+    public void A_failed_rebuild_says_what_to_install()
+    {
+        Assert.Contains("dotnet is not installed", ModRebuild.Explain("Source/A.csproj", 9009, new[] { "'dotnet' is not recognized as an internal or external command," }));
+        var sdk = ModRebuild.Explain("Source/A.1.7.csproj", 1, new[] { "error NETSDK1045: The current .NET SDK does not support targeting .NET 10.0.  Either target .NET 8.0 or lower, or use a version of the .NET SDK that supports .NET 10.0." });
+        Assert.Contains("it targets .NET 10.0, which the .NET SDK on this PC is too old to build. Install the .NET 10.0 SDK", sdk);
+        Assert.StartsWith("The rebuild of Source/A.csproj failed (exit code 1)", ModRebuild.Explain("Source/A.csproj", 1, new[] { "Comp.cs(3,1): error CS1002: ; expected" }));
+    }
+
+    [Fact]
+    public void The_command_line_takes_the_stale_dll_options_for_upload_only()
     {
         Assert.True(Cli.Parse(new[] { "upload", "Alpha", "--allow-stale-dlls" }).AllowStaleDlls);
-        Assert.Equal("--allow-stale-dlls only goes with \"upload\".", Cli.Parse(new[] { "lint", "--allow-stale-dlls" }).Error);
+        Assert.True(Cli.Parse(new[] { "upload", "Alpha", "--rebuild-stale-dlls" }).RebuildStaleDlls);
+        Assert.Equal("--allow-stale-dlls and --rebuild-stale-dlls only go with \"upload\".", Cli.Parse(new[] { "lint", "--rebuild-stale-dlls" }).Error);
     }
 }
