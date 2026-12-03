@@ -78,6 +78,12 @@ public sealed class Publisher
     /// then gets only the change note), false skips the mod. Null uploads it with a warning.
     /// </summary>
     public Func<ModInfo, PackageDiff, bool>? UploadUnchanged { get; set; }
+
+    /// <summary>
+    /// Asked when the package's DLLs look older than the mod's Defs or code (<see cref="BuiltDllCheck"/>): true uploads
+    /// anyway, false stops the mod. Null stops it.
+    /// </summary>
+    public Func<ModInfo, IReadOnlyList<string>, bool>? UploadStaleDlls { get; set; }
     /// <summary>When set, a description sent with an upload is remembered here (<see cref="DescriptionSync"/>).</summary>
     public string? SentDescriptions { get; init; }
     /// The git branch, tag or commit to package instead of HEAD (git packaging only); null packages HEAD. The version
@@ -379,6 +385,16 @@ public sealed class Publisher
                 return (new PublishResult(false, $"The package leaves out {PackageCheck.Examples(code)}, which {(code.Count == 1 ? "is" : "are")} in the mod folder but not in git " +
                     "(ignored by .gitignore or not committed), so players would get the mod without its code. Commit it, or add where the build lands to the " +
                     "layout's BuiltFiles (for example \"1.6/Assemblies/*.dll\"), or delete it if it is left over."), null);
+            // The DLLs are rarely in git, so a build left over from an older version is easy to ship. From another commit
+            // the working folder's code is not what is packaged, so only the Defs are compared then.
+            var dlls = BuiltDllCheck.Check(stage, FromRef ? null : m.Dir);
+            var stale = dlls.Where(f => f.Level == DllCheckLevel.Block).Select(f => f.Message).ToList();
+            foreach (var f in dlls.Where(f => f.Level == DllCheckLevel.Warn)) Say("Warning: " + f.Message);
+            if (stale.Count > 0)
+            {
+                if (UploadStaleDlls?.Invoke(m, stale) != true) return (new PublishResult(false, BuiltDllCheck.StopMessage(stale)), null);
+                foreach (var s in stale) Say("Warning (uploading anyway): " + s + ".");
+            }
             var secrets = SecretScan.Find(stage, report.Files);
             var certain = secrets.Where(h => h.Certain).ToList();
             if (certain.Count > 0) return (new PublishResult(false, SecretScan.StopMessage(certain)), null);

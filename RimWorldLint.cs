@@ -56,6 +56,9 @@ public static class RimWorldLint
         warnings.AddRange(TranslationGaps(modDir));
         warnings.AddRange(HarmonyWarnings(modDir, meta));
         warnings.AddRange(RimWorldXmlLint.Check(modDir, supported));
+        // Only a warning here: the build step runs before packaging, and the upload itself stops on a Block (Publisher).
+        foreach (var f in BuiltDllCheck.Check(modDir, modDir))
+            warnings.Add(f.Level == DllCheckLevel.Block ? f.Message + " (the upload stops here unless you rebuild or say upload anyway)" : f.Message);
         return (problems, warnings);
     }
 
