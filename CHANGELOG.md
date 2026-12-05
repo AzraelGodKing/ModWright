@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.1
+
+- **Rebuild and upload works with Upload from.** When Options > Uploading > Upload from names a branch (such as
+  `main`), the out-of-date DLL prompt never offered a rebuild, and the Rebuild out-of-date DLLs option was ignored,
+  although the DLLs still came from the working folder. Now the rebuild is offered whenever the working folder has that
+  same commit checked out and the branch does not keep its own DLLs in git. When it can't be offered, the message says
+  why (for example, another branch is checked out).
+
 ## 2.2.0
 
 - **No more uploads with an old DLL.** Before anything is sent to Steam, the upload now checks that the mod's DLLs match its

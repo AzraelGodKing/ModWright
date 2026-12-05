@@ -211,6 +211,45 @@ public sealed class BuiltDllCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task Uploading_from_a_branch_offers_a_rebuild_only_when_the_working_folder_is_at_that_commit()
+    {
+        // Upload from "main" with untracked DLLs: the package takes the working folder's DLLs, so rebuilding them helps.
+        Mod();
+        _repo.Write("Alpha/Source/Alpha.csproj", "<Project/>");
+        _repo.Write(".gitignore", "*.dll\n");
+        void Git(params string[] a) => GitOps.Run(_repo.Root, a);
+        Git("init", "-q", "-b", "main");
+        Git("add", "-A");
+        Git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
+        Dll("Alpha/1.6/Assemblies/Alpha.dll", "Alpha.CompProperties_Glow");
+        Dll("Alpha/1.7/Assemblies/Alpha.dll", "Alpha.MainTabWindow_Alpha", "Alpha.CompProperties_Glow");
+        var mod = ModScanner.Scan(_repo.Root, _cfg).Single();
+        var offered = new List<bool>();
+        var log = new List<string>();
+        Publisher Pub() 
+        {
+            var p = new Publisher(_repo.Root, _cfg, "steamcmd", "modder", Path.Combine(_repo.Root, "_tmp"))
+            {
+                GitRef = "main",
+                UploadStaleDlls = (_, _, canRebuild) => { offered.Add(canRebuild); return StaleDllChoice.Stop; },
+            };
+            p.Log += log.Add;
+            return p;
+        }
+
+        Assert.False((await Pub().RunAsync(mod, false, CancellationToken.None)).Ok);
+        Assert.Equal(new[] { true }, offered);
+
+        Git("checkout", "-q", "-b", "other");
+        _repo.Write("Alpha/About/extra.txt", "x");
+        Git("add", "-A");
+        Git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "other");
+        var r = await Pub().RunAsync(mod, false, CancellationToken.None);
+        Assert.Equal(new[] { true, false }, offered);
+        Assert.Contains("A rebuild was not offered because the upload is from main, but the mods folder has another commit checked out", r.Message);
+    }
+
+    [Fact]
     public void A_failed_rebuild_says_what_to_install()
     {
         Assert.Contains("dotnet is not installed", ModRebuild.Explain("Source/A.csproj", 9009, new[] { "'dotnet' is not recognized as an internal or external command," }));
