@@ -2,11 +2,10 @@
 
 ## 2.2.1
 
-- **Rebuild and upload works with Upload from.** When Options > Uploading > Upload from names a branch (such as
-  `main`), the out-of-date DLL prompt never offered a rebuild, and the Rebuild out-of-date DLLs option was ignored,
-  although the DLLs still came from the working folder. Now the rebuild is offered whenever the working folder has that
-  same commit checked out and the branch does not keep its own DLLs in git. When it can't be offered, the message says
-  why (for example, another branch is checked out).
+- **Rebuild and upload builds the branch you upload from.** When Options > Uploading > Upload from names a branch
+  (such as `main`), the out-of-date DLL prompt never offered a rebuild, and the Rebuild out-of-date DLLs option was
+  ignored. Now the rebuild checks that branch out in a separate temporary folder, builds its projects there and
+  packages those DLLs, whatever the mods folder has checked out or changed. The mods folder itself is left alone.
 
 ## 2.2.0
 

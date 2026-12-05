@@ -399,22 +399,42 @@ public sealed class Publisher
             foreach (var f in dlls.Where(f => f.Level == DllCheckLevel.Warn)) Say("Warning: " + f.Message);
             if (stale.Count > 0)
             {
-                // From another git ref, the DLLs still come from the working folder when that ref does not track them, so a
-                // rebuild helps as long as the working folder is at that same commit (else it would build other code).
-                var refNote = FromRef ? RebuildFromRefProblem(m) : null;
-                var canRebuild = !rebuilt && refNote == null && BuiltDllCheck.Projects(m.Dir).Count > 0;
-                if (!rebuilt && refNote != null && BuiltDllCheck.Projects(m.Dir).Count > 0) Say("Cannot rebuild: " + refNote + ".");
+                var canRebuild = !rebuilt && (FromRef
+                    ? ModScanner.Git(_repo, $"ls-tree -r --name-only {GitRef} -- \"{m.RelPath}/Source\"").Split('\n').Any(f => f.Trim().EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+                    : BuiltDllCheck.Projects(m.Dir).Count > 0);
                 var choice = canRebuild && RebuildStaleDlls ? StaleDllChoice.Rebuild : UploadStaleDlls?.Invoke(m, stale, canRebuild) ?? StaleDllChoice.Stop;
                 if (choice == StaleDllChoice.Rebuild && canRebuild)
                 {
                     foreach (var s in stale) Say("Out of date: " + s + ".");
-                    if (!await Rebuilder(m.Dir, Say, ct)) return (new PublishResult(false, "The rebuild failed, so nothing was uploaded. Why is in the log above."), null);
-                    // Package again from the start, so the new DLLs are what is checked and sent. This package is removed below.
-                    return await PrepareAsync(m, upload, ct, rebuilt: true);
+                    if (!FromRef)
+                    {
+                        if (!await Rebuilder(m.Dir, Say, ct)) return (new PublishResult(false, "The rebuild failed, so nothing was uploaded. Why is in the log above."), null);
+                        // Package again from the start, so the new DLLs are what is checked and sent. This package is removed below.
+                        return await PrepareAsync(m, upload, ct, rebuilt: true);
+                    }
+                    // From another git ref, build that ref's own code in a checkout of its own, whatever the working folder has
+                    // checked out or changed, and package its DLLs instead of the working folder's.
+                    var tree = Path.Combine(_tempRoot, StagePrefix + "build_" + Guid.NewGuid().ToString("N")[..8]);
+                    Say($"Rebuilding from {GitRef} in a separate checkout...");
+                    var (added, addOut) = GitOps.Run(_repo, "worktree", "add", "-q", "--detach", tree, GitRef!);
+                    if (added != 0) return (new PublishResult(false, $"Could not check out {GitRef} to rebuild it: {addOut.Trim()}"), null);
+                    try
+                    {
+                        var builtMod = Path.Combine(tree, ProjectConfig.Norm(m.RelPath));
+                        if (!await Rebuilder(builtMod, Say, ct)) return (new PublishResult(false, $"The rebuild of {GitRef} failed, so nothing was uploaded. Why is in the log above."), null);
+                        lock (_builtAt) _builtAt[m.Dir] = builtMod;
+                        return await PrepareAsync(m, upload, ct, rebuilt: true);
+                    }
+                    finally
+                    {
+                        lock (_builtAt) _builtAt.Remove(m.Dir);
+                        GitOps.Run(_repo, "worktree", "remove", "--force", tree);
+                        TryDelete(tree);
+                    }
                 }
                 if (choice != StaleDllChoice.UploadAnyway)
                     return (new PublishResult(false, rebuilt ? "The DLLs are still out of date after rebuilding: " + string.Join("; ", stale) + "."
-                        : BuiltDllCheck.StopMessage(stale) + (refNote != null ? " A rebuild was not offered because " + refNote + "." : "")), null);
+                        : BuiltDllCheck.StopMessage(stale)), null);
                 foreach (var s in stale) Say("Warning (uploading anyway): " + s + ".");
             }
             var secrets = SecretScan.Find(stage, report.Files);
@@ -775,7 +795,21 @@ public sealed class Publisher
         if ((_cfg.GalleryFolder ?? "").Trim() is { Length: > 0 } gallery && Directory.Exists(Path.Combine(stage, gallery))) Directory.Delete(Path.Combine(stage, gallery), true);
 
         // Build outputs usually are not tracked by git, so take them from the working tree. From another commit, ones
-        // that commit has are kept; the working tree's would belong to different code.
+        // that commit has are kept; the working tree's would belong to different code. A rebuild of that commit
+        // (see PrepareAsync) replaces both.
+        string? rebuiltAt;
+        lock (_builtAt) rebuiltAt = _builtAt.GetValueOrDefault(m.Dir);
+        if (rebuiltAt != null)
+        {
+            foreach (var f in _cfg.BuiltFiles.SelectMany(glob => ModScanner.MatchGlob(rebuiltAt, glob)).Distinct())
+            {
+                var dest = Path.Combine(stage, Path.GetRelativePath(rebuiltAt, f));
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                File.Copy(f, dest, true);
+            }
+            Say($"Packaged the DLLs just built from {GitRef}.");
+            return;
+        }
         foreach (var glob in _cfg.BuiltFiles)
         {
             if (FromRef && ModScanner.MatchGlob(stage, glob).Count > 0) continue;
@@ -791,22 +825,8 @@ public sealed class Publisher
         }
     }
 
-    /// <summary>
-    /// Why the working folder cannot be rebuilt for an upload from <see cref="GitRef"/>, or null when it can: the ref must
-    /// not track the mod's DLLs (else the package keeps the ref's own) and must be the commit the working folder is on.
-    /// </summary>
-    string? RebuildFromRefProblem(ModInfo m)
-    {
-        var tracked = ModScanner.Git(_repo, $"ls-tree -r --name-only {GitRef} -- \"{m.RelPath}\"")
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
-        if (tracked) return $"{GitRef} has its own DLLs in git, and those are what gets uploaded";
-        var at = ModScanner.Git(_repo, $"rev-parse {GitRef}^{{commit}}").Trim();
-        var head = ModScanner.Git(_repo, "rev-parse HEAD^{commit}").Trim();
-        if (at.Length == 0 || at != head)
-            return $"the upload is from {GitRef}, but the mods folder has another commit checked out, so a rebuild would build different code " +
-                   $"(check out {GitRef}, or clear Upload from under Options > Uploading)";
-        return null;
-    }
+    /// <summary>Mods rebuilt from <see cref="GitRef"/> while they are packaged again: mod folder to the rebuilt copy of it.</summary>
+    readonly Dictionary<string, string> _builtAt = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The layout's Exclude list, the mods folder's LeaveOut list and the gallery folder.</summary>
     string[] PackageExclude => _cfg.Exclude.Concat(_cfg.LeaveOut ?? Array.Empty<string>())
