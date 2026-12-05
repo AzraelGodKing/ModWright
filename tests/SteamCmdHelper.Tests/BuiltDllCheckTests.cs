@@ -211,42 +211,51 @@ public sealed class BuiltDllCheckTests : IDisposable
     }
 
     [Fact]
-    public async Task Uploading_from_a_branch_offers_a_rebuild_only_when_the_working_folder_is_at_that_commit()
+    public async Task Uploading_from_a_branch_rebuilds_that_branch_whatever_is_checked_out()
     {
-        // Upload from "main" with untracked DLLs: the package takes the working folder's DLLs, so rebuilding them helps.
+        // Upload from "main" while another branch with other code is checked out: main's own code is built, in a checkout
+        // of its own, and those DLLs are packaged; the working folder is left alone.
         Mod();
         _repo.Write("Alpha/Source/Alpha.csproj", "<Project/>");
+        _repo.Write("Alpha/Source/Comp.cs", "// main");
         _repo.Write(".gitignore", "*.dll\n");
         void Git(params string[] a) => GitOps.Run(_repo.Root, a);
         Git("init", "-q", "-b", "main");
         Git("add", "-A");
         Git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
-        Dll("Alpha/1.6/Assemblies/Alpha.dll", "Alpha.CompProperties_Glow");
-        Dll("Alpha/1.7/Assemblies/Alpha.dll", "Alpha.MainTabWindow_Alpha", "Alpha.CompProperties_Glow");
-        var mod = ModScanner.Scan(_repo.Root, _cfg).Single();
-        var offered = new List<bool>();
-        var log = new List<string>();
-        Publisher Pub() 
-        {
-            var p = new Publisher(_repo.Root, _cfg, "steamcmd", "modder", Path.Combine(_repo.Root, "_tmp"))
-            {
-                GitRef = "main",
-                UploadStaleDlls = (_, _, canRebuild) => { offered.Add(canRebuild); return StaleDllChoice.Stop; },
-            };
-            p.Log += log.Add;
-            return p;
-        }
-
-        Assert.False((await Pub().RunAsync(mod, false, CancellationToken.None)).Ok);
-        Assert.Equal(new[] { true }, offered);
-
         Git("checkout", "-q", "-b", "other");
-        _repo.Write("Alpha/About/extra.txt", "x");
-        Git("add", "-A");
-        Git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "other");
-        var r = await Pub().RunAsync(mod, false, CancellationToken.None);
-        Assert.Equal(new[] { true, false }, offered);
-        Assert.Contains("A rebuild was not offered because the upload is from main, but the mods folder has another commit checked out", r.Message);
+        _repo.Write("Alpha/Source/Comp.cs", "// other");
+        Git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-am", "other");
+        var oldDll = Dll("Alpha/1.6/Assemblies/Alpha.dll", "Alpha.CompProperties_Glow");
+        Dll("Alpha/1.7/Assemblies/Alpha.dll", "Alpha.MainTabWindow_Alpha", "Alpha.CompProperties_Glow");
+        var before = File.ReadAllBytes(oldDll);
+        var mod = ModScanner.Scan(_repo.Root, _cfg).Single();
+        string? builtIn = null;
+        var pub = new Publisher(_repo.Root, _cfg, "steamcmd", "modder", Path.Combine(_repo.Root, "_tmp"))
+        {
+            GitRef = "main",
+            RebuildStaleDlls = true,
+            Rebuilder = (dir, _, _) =>
+            {
+                builtIn = File.ReadAllText(Path.Combine(dir, "Source", "Comp.cs"));
+                foreach (var v in new[] { "1.6", "1.7" })
+                {
+                    var target = Path.Combine(dir, v, "Assemblies", "Alpha.dll");
+                    File.Copy(Dll($"_fresh/{v}/Alpha.dll", "Alpha.MainTabWindow_Alpha", "Alpha.CompProperties_Glow", "Alpha.Fresh" + v.Replace(".", "")), target.Also(Directory.CreateDirectory));
+                }
+                return Task.FromResult(true);
+            },
+        };
+        PackageReport? last = null;
+        pub.Packaged += (_, r) => last = r;
+
+        var r = await pub.RunAsync(mod, false, CancellationToken.None);
+
+        Assert.True(r.Ok, r.Message);
+        Assert.Equal("// main", builtIn);
+        Assert.Equal(before, File.ReadAllBytes(oldDll)); // the working folder's DLL is untouched
+        Assert.DoesNotContain(GitOps.Run(_repo.Root, "worktree", "list").output.Split('\n'), l => l.Contains("steamcmd_helper_build_"));
+        Assert.NotNull(last);
     }
 
     [Fact]
@@ -265,4 +274,10 @@ public sealed class BuiltDllCheckTests : IDisposable
         Assert.True(Cli.Parse(new[] { "upload", "Alpha", "--rebuild-stale-dlls" }).RebuildStaleDlls);
         Assert.Equal("--allow-stale-dlls and --rebuild-stale-dlls only go with \"upload\".", Cli.Parse(new[] { "lint", "--rebuild-stale-dlls" }).Error);
     }
+}
+
+static class PathTestExtensions
+{
+    /// <summary>Makes the file's folder, then returns the path.</summary>
+    public static string Also(this string path, Func<string, DirectoryInfo> makeDir) { makeDir(Path.GetDirectoryName(path)!); return path; }
 }

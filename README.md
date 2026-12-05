@@ -151,7 +151,8 @@ When `Source` has a project per game version and two version folders ship the ve
 shows the same findings as warnings ahead of time.
 
 **Rebuild and upload** in that prompt runs `dotnet build -c Release` on each project under the mod's `Source` (their
-`OutputPath` puts the DLL in the version's `Assemblies` folder), then packages and checks the mod again. Tick **Rebuild
+`OutputPath` puts the DLL in the version's `Assemblies` folder), then packages and checks the mod again. With **Upload from** set to a branch, it checks that branch out in a
+separate temporary folder and builds and packages its code there, so the DLLs always match what is uploaded. Tick **Rebuild
 out-of-date DLLs before uploading, without asking** under **Options > Uploading** to skip the prompt. A failed rebuild
 stops the upload and says why; when the installed .NET SDK is too old for a project (a 1.7 project on .NET 10 with only
 the .NET 8 SDK, say), it names the SDK to install. On the command line, `upload --rebuild-stale-dlls` rebuilds and
