@@ -62,13 +62,14 @@ public static class BuiltDllCheck
 
     // ------------------------------------------------------------ what RimWorld loads
 
-    sealed record LoadSet(string Name, List<string> Dlls, List<string> Xml);
+    /// <summary>One game version's DLLs and Def/Patch XML (Name "" for a mod without version folders).</summary>
+    public sealed record LoadSet(string Name, List<string> Dlls, List<string> Xml);
 
     /// <summary>
     /// For each game version, the DLLs and Def/Patch XML RimWorld loads: the folders loadFolders.xml lists, else the mod's
     /// root, Common and the version folder. A mod without version folders is one set with no name.
     /// </summary>
-    static List<LoadSet> LoadSets(string mod)
+    public static List<LoadSet> LoadSets(string mod)
     {
         var sets = new List<(string Name, List<string> Folders)>();
         var loadFolders = FileIn(mod, "loadFolders.xml");
@@ -93,6 +94,18 @@ public static class BuiltDllCheck
                 dirs.SelectMany(d => FilesIn(Path.Combine(d, "Assemblies"), "*.dll", SearchOption.TopDirectoryOnly)).ToList(),
                 dirs.SelectMany(d => new[] { "Defs", "Patches" }.SelectMany(x => FilesIn(Path.Combine(d, x), "*.xml", SearchOption.AllDirectories))).ToList());
         }).ToList();
+    }
+
+    /// <summary>
+    /// What RimWorld <paramref name="version"/> ("1.6") loads of the mod: that version's set, else the newest one, else
+    /// the only one. Null when the mod has nothing at all.
+    /// </summary>
+    public static LoadSet? SetFor(string mod, string? version)
+    {
+        var sets = LoadSets(mod);
+        return sets.FirstOrDefault(s => version != null && s.Name == version)
+               ?? sets.Where(s => VersionFolder.IsMatch(s.Name)).MaxBy(s => Version.Parse(s.Name))
+               ?? sets.FirstOrDefault();
     }
 
     // ------------------------------------------------------------ types in Defs

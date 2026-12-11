@@ -85,8 +85,8 @@ public sealed partial class MainForm
     void ShowDropPodDetails()
     {
         if (_dpScan is not { } scan) { _dpDetails.ShowSummary("No mods yet", Array.Empty<string>()); return; }
-        var key = _dpList.SelectedItems.Count > 0 ? _dpList.SelectedItems[0].Name : null;
-        if (key == null || _dpList.SelectedItems[0].Tag is not ModManifest m)
+        var key = DropPodSelected?.Name;
+        if (key == null || DropPodSelected!.Tag is not ModManifest m)
         {
             var byId = scan.ById();
             var lines = new List<string>
@@ -139,11 +139,11 @@ public sealed partial class MainForm
 
     void EditNote()
     {
-        if (_dpList.SelectedItems.Count == 0) return;
-        var key = _dpList.SelectedItems[0].Name;
+        if (DropPodSelected is not { } selected) return;
+        var key = selected.Name;
         var cur = DropPodNotes.Get(key);
         using var f = new Form { Text = "Note and colour", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(420, 150), Font = Font, ShowInTaskbar = false };
-        var l = new Label { Text = "Your note on " + (_dpList.SelectedItems[0].Text) + ":", AutoSize = true, Location = new Point(12, 12), UseMnemonic = false };
+        var l = new Label { Text = "Your note on " + selected.Text + ":", AutoSize = true, Location = new Point(12, 12), UseMnemonic = false };
         var t = new TextBox { Text = cur?.Note ?? "", Location = new Point(12, 36), Width = 396, AccessibleName = "Note" };
         var cl = new Label { Text = "&Colour", AutoSize = true, Location = new Point(12, 72) };
         var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(70, 68), Width = 140, AccessibleName = "Colour" };
@@ -158,7 +158,7 @@ public sealed partial class MainForm
         Theme.Apply(f);
         if (f.ShowDialog(this) != DialogResult.OK) return;
         DropPodNotes.Set(key, t.Text, c.SelectedIndex <= 0 ? "" : ModNotes.Colors[c.SelectedIndex - 1]);
-        if (_dpList.Items[key] is { } row) FillNoteCells(row);
+        if (DropPodRow(key) is { } row) { FillNoteCells(row); _dpList.Invalidate(); }
         ShowDropPodDetails();
     }
 
@@ -214,8 +214,7 @@ public sealed partial class MainForm
 
     void ShowDropPodRowMenu(Point at)
     {
-        if (_dpList.SelectedItems.Count == 0 || _dpScan == null) return;
-        var row = _dpList.SelectedItems[0];
+        if (DropPodSelected is not { } row || _dpScan == null) return;
         var m = row.Tag as ModManifest;
         var active = _dpActive.Contains(row.Name);
         var menu = new ContextMenuStrip();
@@ -275,6 +274,13 @@ public sealed partial class MainForm
         menu.Items.Add("Turn downloaded copies into subscriptions...", null, async (_, _) => await ConvertDownloadedCopiesAsync()).Enabled = scanned && !_dpBusy;
         menu.Items.Add("Optimize textures...", null, async (_, _) => await OptimizeTexturesAsync()).Enabled = scanned && !_dpBusy;
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Def explorer...", null, (_, _) => ShowDefExplorer()).Enabled = scanned;
+        menu.Items.Add("Mod settings...", null, (_, _) => ShowModSettings()).Enabled = scanned;
+        menu.Items.Add("Clean a save of removed mods...", null, async (_, _) => await CleanSaveAsync()).Enabled = scanned && !_dpBusy;
+        var watchLog = new ToolStripMenuItem("Watch the log while playing (notify about new errors)") { Checked = _s.DropPodWatchLog, CheckOnClick = true };
+        watchLog.CheckedChanged += (_, _) => { _s.DropPodWatchLog = watchLog.Checked; _s.Save(); };
+        menu.Items.Add(watchLog);
+        menu.Items.Add(new ToolStripSeparator());
         var backups = new ToolStripMenuItem("Back up the newest save before a risky start") { Checked = _s.DropPodSaveBackups, CheckOnClick = true };
         backups.CheckedChanged += (_, _) => { _s.DropPodSaveBackups = backups.Checked; _s.Save(); };
         menu.Items.Add(backups);
@@ -285,8 +291,8 @@ public sealed partial class MainForm
 
     void ExplainSelected()
     {
-        if (_dpScan is not { } scan || _dpList.SelectedItems.Count == 0) return;
-        var key = _dpList.SelectedItems[0].Name;
+        if (_dpScan is not { } scan || DropPodSelected is not { } selected) return;
+        var key = selected.Name;
         var byId = scan.ById();
         var mods = _dpActive.Where(byId.ContainsKey).Select(k => byId[k]).ToList();
         var at = mods.FindIndex(m => m.Key == key);
@@ -313,7 +319,7 @@ public sealed partial class MainForm
                 _dpActive = trial.ToList();
                 _dpDirty = false;
                 FillDropPodList();
-                return LaunchDropPod(checkSave: false) != null;
+                return LaunchDropPod(checkSave: false, watchLog: false) != null;
             },
             (culprit, untick) =>
             {

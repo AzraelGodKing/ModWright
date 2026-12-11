@@ -150,6 +150,22 @@ public sealed class Publisher
     /// </summary>
     public bool VerifyUploads { get; init; }
 
+    void WarnSaveBreaks(ModInfo m, string stage)
+    {
+        string? last = null;
+        try
+        {
+            last = SaveBreakCheck.UnpackLastUpload(PackageArchiveDir!, m.WorkshopId!, Path.Combine(_tempRoot, StagePrefix + "saves_" + Guid.NewGuid().ToString("N")[..8]));
+            if (last == null) return;
+            var breaks = SaveBreakCheck.Compare(last, stage);
+            foreach (var b in breaks.Take(12)) Say("Warning (saves): " + SaveBreakCheck.Describe(b) + ".");
+            if (breaks.Count > 12) Say($"Warning (saves): {breaks.Count - 12} more changes like these. Right-click the mod > RimWorld > Check saves still load lists them all.");
+            if (breaks.Count > 0) Say("Saves made with the last upload may lose things. If you renamed something on purpose, a BackCompatibility entry lets old saves load it.");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { Say("Could not compare with the last upload's package: " + e.Message); }
+        finally { if (last != null) TryDelete(last); }
+    }
+
     /// <summary>When set, a zip of each successful upload's package is kept here (<see cref="PackageArchive"/>).</summary>
     public string? PackageArchiveDir { get; init; }
 
@@ -437,6 +453,8 @@ public sealed class Publisher
                         : BuiltDllCheck.StopMessage(stale)), null);
                 foreach (var s in stale) Say("Warning (uploading anyway): " + s + ".");
             }
+            // Saves players made with the last upload must still load: compare with that upload's kept package.
+            if (PackageArchiveDir != null && m.OnSteam && !TestItems) WarnSaveBreaks(m, stage);
             var secrets = SecretScan.Find(stage, report.Files);
             var certain = secrets.Where(h => h.Certain).ToList();
             if (certain.Count > 0) return (new PublishResult(false, SecretScan.StopMessage(certain)), null);

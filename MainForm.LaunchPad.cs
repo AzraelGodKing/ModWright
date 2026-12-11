@@ -16,7 +16,7 @@ public sealed partial class MainForm
     readonly HashSet<string> _subscriberNoted = new(StringComparer.Ordinal);
 
     /// <summary>Adds the RimWorld submenu and the Package extras to the mod list's right-click menu; returns what refreshes them.</summary>
-    Action AddLaunchPadMenu(ContextMenuStrip menu, ToolStripMenuItem package)
+    Action AddLaunchPadMenu(ContextMenuStrip menu, ToolStripMenuItem package, ToolStripMenuItem steam)
     {
         var rw = new ToolStripMenuItem("&RimWorld");
         var clean = rw.DropDownItems.Add("Test in a &clean colony", null, async (_, _) => { if (SelectedMod() is { } m) await CleanColonyTestAsync(m); });
@@ -25,6 +25,7 @@ public sealed partial class MainForm
         rw.DropDownItems.Add("Edit &About.xml...", null, (_, _) => { if (SelectedMod() is { } m) EditAboutXml(m); });
         rw.DropDownItems.Add("Compatibility &grid...", null, (_, _) => ShowCompatibilityGrid());
         rw.DropDownItems.Add("Read a p&layer's log...", null, async (_, _) => await ReadPlayerLogAsync());
+        AddCheckMenus(rw, steam);
         menu.Items.Add(rw);
 
         package.DropDownItems.Add(new ToolStripSeparator());

@@ -573,7 +573,7 @@ public sealed partial class MainForm
         var bulk = ticked.DropDownItems.Add("Workshop &pages...", null, async (_, _) => await EditTickedPagesAsync());
         var bulkVersion = ticked.DropDownItems.Add("Change the versi&on...", null, (_, _) => ChangeTickedVersions());
         ticked.DropDownItems.Add("Add a &game version...", null, (_, _) => AddGameVersion());
-        var refreshLaunchPad = AddLaunchPadMenu(menu, package);
+        var refreshLaunchPad = AddLaunchPadMenu(menu, package, steam);
 
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("&New mod...", null, async (_, _) => await NewModAsync()) { ShortcutKeyDisplayString = "Ctrl+N" });

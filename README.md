@@ -610,6 +610,22 @@ list when it closes.
   Workshop mods unsubscribed), **Turn downloaded copies into subscriptions** (SteamCMD copies in the Mods folder handed
   to Steam, which keeps them up to date), **Optimize textures** (a DDS beside each PNG of the mods you tick, which RimWorld 1.5+
   loads faster and keeps far smaller in video memory; Undo removes them), and **Back up the newest save before a risky start**.
+- **Def explorer** (Tools): search any def of the game, the DLC and the active mods (`type:ThingDef`, `mod:Strata`,
+  `patched:yes`) and see who defines it (the last one in load order wins), which patches change it in what order, and
+  its XML once every patch has run.
+- **Mod settings** (Tools): every mod's settings file of the picked instance or the normal game. View it, compare it
+  with another instance line by line, reset it to the mod's defaults (the file goes to the Recycle Bin) or copy it to
+  another instance (a file it replaces is backed up).
+- **Clean a save of removed mods** (Tools): pick a save and the mods it was played with that are no longer active.
+  What they left in it (things and their blueprints and frames, hediffs, map and world components, list entries) is
+  counted first, then removed, and the mods leave the save's mod list. The save is copied to the save backups first.
+  Only mods that are still installed can be cleaned out, since their defs and classes are read from their files.
+- **Watch the log while playing** (Tools, on by default): after **Play**, the game's log is read again whenever it
+  grows, and each new error puts up a Windows notification naming the mod most likely at fault; clicking it opens the
+  log. When the game closes, the Drop Pod says how many errors there were and which mods had most.
+- **Search:** the filter box takes plain words (all must match) and `tag:red`, `author:`, `source:workshop|local|game`,
+  `version:1.6`, `active:yes|no`, `problem:yes`, `note:` and `id:`; a `-` in front leaves out what it matches. The
+  list only draws the rows on screen, so thousands of mods scroll and filter quickly. Space ticks the selected mods.
 - **More:** export the active mods **with their mod settings** as a .zip (import takes it too), set **launch
   options** for the normal game or an instance, and **freeze** an instance: its Workshop mods are copied in so Steam
   updates can't change them, and linked into the Mods folder only while it plays.
@@ -647,6 +663,25 @@ Right-click one of your mods > **RimWorld**:
   the game it still flags a def defined twice, a texPath into the mod's own Textures with no texture, and English
   Keyed texts nothing in the mod mentions.
 - **Read a player's log:** paste a log or a pastebin/gist/hastebin link and see only the problems in your own mods.
+- **Check every mod against the game's code:** reads each mod's DLLs for the installed RimWorld (or **another game
+  build**: a beta's or a new version's `Assembly-CSharp.dll`) and lists what would break: Harmony patches whose method
+  is gone or no longer has a parameter the patch names (Harmony fills those by name, so a rename breaks the patch with
+  no build error), and game methods and fields the code calls that are gone or take other arguments now. Nothing is
+  loaded or run; patches made in code at run time and reflection are not seen.
+- **Check saves still load:** compares the mod with the version players have (the last upload's kept package, or a
+  zip or folder you pick) and lists defs that are gone, classes that saves store by name (buildings, comps, hediffs,
+  components) that are gone, and values `ExposeData` no longer reads under their old label. With **Keep a zip of each
+  upload** on, every upload does this check too and warns in the log.
+- **Multiplayer check:** points at code that desyncs RimWorld Multiplayer: `System.Random`, Unity's random, the
+  clock, new Guids and threads, outside drawing and window code, and says whether the mod uses the Multiplayer API.
+- **Translations:** each language's share of the mod's English texts (Keyed texts and the defs' labels and
+  descriptions). **Fill gaps** writes the missing ones, in English for now, to `_Untranslated.xml`, so players see
+  English instead of a raw key; **Add a language** starts a new one; **Export a sheet** saves a CSV for a translator
+  and **Import a sheet** puts the translations where they belong.
+
+Right-click a mod > **On Steam > Comment inbox** reads the newest comments on all your uploaded mods from Steam
+Community's public comment pages, flags those that mention errors, crashes, conflicts or the log, and keeps a
+**handled** mark per comment between runs. **Reply on Steam** opens the item's comments.
 
 ### Your own load-order rules
 
@@ -745,6 +780,8 @@ or the person installing or operating it. What it does connect to, and why:
   RimWorld's app ID are sent. At start-up, once SteamCMD is installed, it asks
   Steam for the game's public branch list through SteamCMD's anonymous login (at most every 12 hours; turn it off under
   **Options > SteamCMD**).
+- **Steam Community, for the comment inbox:** only when you open **Comment inbox**, it reads the public page and
+  comment thread of each of your Workshop items (the item ids are sent, nothing else).
 - **Linear** ([privacy policy](https://linear.app/privacy)): only when you press **Send** in the request form (or
   **Report it** after a crash and then Send). It sends exactly the text shown in the form.
 - **Discord** ([privacy policy](https://discord.com/privacy)): only when you add a webhook link for a mods folder; after

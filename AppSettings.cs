@@ -111,6 +111,8 @@ public sealed class AppSettings
     public List<string> DropPodIgnoreDuplicates { get; set; } = new();
     /// <summary>Drop Pod: offer to back up the newest save before starting with mods it wasn't played with.</summary>
     public bool DropPodSaveBackups { get; set; } = true;
+    /// <summary>Drop Pod: follow the game's log while it plays and notify about new errors, naming the mod at fault.</summary>
+    public bool DropPodWatchLog { get; set; } = true;
     /// <summary>Discord webhook to announce uploads to, per mods folder. Kept here, not in the repo, because the link is a secret.</summary>
     public Dictionary<string, string> DiscordWebhooks { get; set; } = new();
     /// <summary>Mods folders whose uploads also get a GitHub release (made with the gh tool).</summary>

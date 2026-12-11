@@ -26,6 +26,15 @@ public sealed record XmlFinding(XmlFindingKind Kind, IReadOnlyList<string> Mods,
 /// <param name="Official">The base game or a DLC: their overrides of each other are by design and not reported.</param>
 public sealed record XmlMod(string Key, string Name, string PackageId, string Folder, bool Official);
 
+/// <summary>A patch operation that changed a def, for the def explorer.</summary>
+/// <param name="Operation">"PatchOperationAdd" and so on.</param>
+public sealed record DefPatchStep(string Mod, string File, string Operation, string XPath);
+
+/// <summary>One def after every mod loaded: who defines it (the last one wins), who patches it, and its final XML.</summary>
+/// <param name="DefinedBy">Mod keys in load order, with the file, of every mod that defines it.</param>
+/// <param name="Final">The def as the game ends up with it (before ParentName inheritance is filled in); null when a patch removed it.</param>
+public sealed record DefEntry(string Type, string Name, IReadOnlyList<(string Mod, string File)> DefinedBy, IReadOnlyList<DefPatchStep> Patches, string? Final, string? Parent);
+
 /// <summary>
 /// Plays RimWorld's XML loading for a list of mods, without the game: every mod's Defs are combined into one document in
 /// load order, then each mod's Patches run against it in load order, as the game does. Along the way it notes defs
@@ -49,6 +58,9 @@ public sealed class XmlPatchSim
     // Findings are grouped by kind and mods, so 40 overrides between the same two mods read as one line.
     readonly Dictionary<(XmlFindingKind, string), (List<string> Mods, List<string> Targets, string Detail)> _found = new();
     string _mod = "";
+    string _file = "";
+    /// <summary>With the explorer on: who defined and who patched each def, by "Type/defName".</summary>
+    Dictionary<string, (List<(string, string)> Defined, List<DefPatchStep> Patches)>? _trail;
 
     XmlPatchSim()
     {
@@ -59,9 +71,55 @@ public sealed class XmlPatchSim
     static readonly XmlReaderSettings ReadSettings = new() { IgnoreComments = true, IgnoreProcessingInstructions = true, DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
 
     /// <summary>Runs the mods (in load order) and returns what it found, most important first.</summary>
-    public static List<XmlFinding> Run(IReadOnlyList<XmlMod> mods, string? gameVersion, CancellationToken ct = default)
+    public static List<XmlFinding> Run(IReadOnlyList<XmlMod> mods, string? gameVersion, CancellationToken ct = default) =>
+        Load(new XmlPatchSim(), mods, gameVersion, ct).Findings();
+
+    /// <summary>
+    /// Runs the mods (in load order) like <see cref="Run"/> and returns every named def at the end: who defines it,
+    /// which patches changed it, and its final XML. For the def explorer.
+    /// </summary>
+    public static List<DefEntry> Explore(IReadOnlyList<XmlMod> mods, string? gameVersion, CancellationToken ct = default)
     {
-        var sim = new XmlPatchSim();
+        var sim = new XmlPatchSim { _trail = new(StringComparer.Ordinal) };
+        Load(sim, mods, gameVersion, ct);
+        var final = new Dictionary<string, XmlElement>(StringComparer.Ordinal);
+        foreach (var e in sim._root.ChildNodes.OfType<XmlElement>())
+            if (DefName(e) is { } n && !IsAbstract(e)) final[e.Name + "/" + n] = e; // the last one loaded is the one the game keeps
+        return sim._trail.Select(kv =>
+            {
+                var slash = kv.Key.IndexOf('/');
+                var el = final.GetValueOrDefault(kv.Key);
+                return new DefEntry(kv.Key[..slash], kv.Key[(slash + 1)..], kv.Value.Defined, kv.Value.Patches, el == null ? null : Pretty(el),
+                    el?.GetAttribute("ParentName") is { Length: > 0 } parent ? parent : null);
+            })
+            .Where(d => d.DefinedBy.Count > 0)
+            .OrderBy(d => d.Type, StringComparer.Ordinal).ThenBy(d => d.Name, StringComparer.Ordinal).ToList();
+    }
+
+    static string Pretty(XmlElement e)
+    {
+        var sb = new System.Text.StringBuilder();
+        using (var w = XmlWriter.Create(sb, new XmlWriterSettings { Indent = true, IndentChars = "  ", OmitXmlDeclaration = true, ConformanceLevel = ConformanceLevel.Fragment }))
+            e.WriteTo(w);
+        return sb.ToString();
+    }
+
+    (List<(string, string)> Defined, List<DefPatchStep> Patches) Trail(string key)
+    {
+        if (!_trail!.TryGetValue(key, out var t)) _trail[key] = t = (new(), new());
+        return t;
+    }
+
+    /// <summary>"ThingDef/Gun_Rifle" for the def a node is in; null for a node outside any named def.</summary>
+    string? DefKey(XmlNode n)
+    {
+        var p = n;
+        while (p != null && p.ParentNode != _root) p = p.ParentNode;
+        return p is XmlElement def && DefName(def) is { } name ? def.Name + "/" + name : null;
+    }
+
+    static XmlPatchSim Load(XmlPatchSim sim, IReadOnlyList<XmlMod> mods, string? gameVersion, CancellationToken ct)
+    {
         foreach (var m in mods)
         {
             if (m.PackageId.Length > 0) sim._activeIds.Add(RimWorldIds.WithoutSteamSuffix(m.PackageId.ToLowerInvariant()));
@@ -83,10 +141,11 @@ public sealed class XmlPatchSim
             foreach (var file in LoadFolders.Files(folders[m.Key], "Patches"))
             {
                 ct.ThrowIfCancellationRequested();
+                sim._file = file;
                 sim.RunPatchFile(file);
             }
         }
-        return sim.Findings();
+        return sim;
     }
 
     void Note(XmlFindingKind kind, IReadOnlyList<string> mods, string target, string detail = "")
@@ -139,6 +198,7 @@ public sealed class XmlPatchSim
                     }
                 if (!index.TryGetValue(key, out var list)) index[key] = list = new();
                 list.Add(node);
+                if (_trail != null) Trail(node.Name + "/" + name).Defined.Add((_mod, file));
             }
             _root.AppendChild(node);
             _defBy[node] = _mod;
@@ -245,6 +305,9 @@ public sealed class XmlPatchSim
         var xpath = op["xpath"]?.InnerText.Trim();
         var nodes = Select(xpath);
         failedXpath = nodes.Count == 0 ? xpath ?? "(no xpath)" : null;
+        if (_trail != null)
+            foreach (var key in nodes.Select(DefKey).OfType<string>().Distinct())
+                Trail(key).Patches.Add(new DefPatchStep(_mod, _file, Short(op.GetAttribute("Class")), xpath ?? ""));
         foreach (var n in nodes) each(n, op);
         return nodes.Count > 0;
     }
