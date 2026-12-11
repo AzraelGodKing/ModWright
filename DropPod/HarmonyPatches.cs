@@ -17,9 +17,15 @@ public sealed record HarmonyPatchInfo(string Target, PatchKind Kind, bool CanSki
 /// </summary>
 public static class HarmonyPatches
 {
-    public static List<HarmonyPatchInfo> Read(string dll)
+    public static List<HarmonyPatchInfo> Read(string dll) => ReadWithParameters(dll).Select(p => p.Info).Distinct().ToList();
+
+    /// <summary>
+    /// Each declared patch with the names of the patch method's parameters that Harmony fills from the original's
+    /// parameters by name (all but the special ones: __instance, __result, __state, ___field and the like).
+    /// </summary>
+    public static List<(HarmonyPatchInfo Info, string Patch, IReadOnlyList<string> Parameters)> ReadWithParameters(string dll)
     {
-        var list = new List<HarmonyPatchInfo>();
+        var list = new List<(HarmonyPatchInfo, string, IReadOnlyList<string>)>();
         try
         {
             using var fs = new FileStream(dll, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -38,12 +44,26 @@ public static class HarmonyPatches
                     if (kind == null) continue;
                     var t = Target(md, attrs, classTarget.Copy());
                     if (t.Type == null || t.Method == null) continue; // not a declared patch (or one set up in code)
-                    list.Add(new HarmonyPatchInfo(t.Type + "." + t.Method, kind.Value, kind == PatchKind.Prefix && ReturnsBool(md, method)));
+                    var names = new List<string>();
+                    if (kind != PatchKind.Transpiler)
+                    {
+                        // A postfix that returns something is a pass-through: its first parameter is the original's result, whatever its name.
+                        var skipFirst = kind == PatchKind.Postfix && !ReturnsVoid(md, method);
+                        foreach (var ph in method.GetParameters())
+                        {
+                            var p = md.GetParameter(ph);
+                            var n = md.GetString(p.Name);
+                            if (p.SequenceNumber == 1 && skipFirst) continue;
+                            if (p.SequenceNumber > 0 && n.Length > 0 && !n.StartsWith("__", StringComparison.Ordinal)) names.Add(n);
+                        }
+                    }
+                    list.Add((new HarmonyPatchInfo(t.Type + "." + t.Method, kind.Value, kind == PatchKind.Prefix && ReturnsBool(md, method)),
+                        md.GetString(type.Name) + "." + md.GetString(method.Name), names));
                 }
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException or InvalidOperationException) { }
-        return list.Distinct().ToList();
+        return list;
     }
 
     /// <summary>Every declared patch of every mod, by mod key.</summary>
@@ -138,7 +158,11 @@ public static class HarmonyPatches
         return (i >= 0 ? typeName[..i] : typeName).Trim();
     }
 
-    static bool ReturnsBool(MetadataReader md, MethodDefinition method)
+    static bool ReturnsVoid(MetadataReader md, MethodDefinition method) => ReturnType(md, method) == SignatureTypeCode.Void;
+
+    static bool ReturnsBool(MetadataReader md, MethodDefinition method) => ReturnType(md, method) == SignatureTypeCode.Boolean;
+
+    static SignatureTypeCode? ReturnType(MetadataReader md, MethodDefinition method)
     {
         try
         {
@@ -146,9 +170,9 @@ public static class HarmonyPatches
             var header = r.ReadSignatureHeader();
             if (header.IsGeneric) r.ReadCompressedInteger();
             r.ReadCompressedInteger(); // parameter count
-            return r.ReadSignatureTypeCode() == SignatureTypeCode.Boolean;
+            return r.ReadSignatureTypeCode();
         }
-        catch (BadImageFormatException) { return false; }
+        catch (BadImageFormatException) { return null; }
     }
 
     /// <summary>Gives attribute argument types as plain names; enums are read as int (Harmony's are).</summary>

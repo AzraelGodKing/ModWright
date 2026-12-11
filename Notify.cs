@@ -35,6 +35,29 @@ public static class Notify
         catch { /* a notification is a nicety; never let it break the upload's end */ }
     }
 
+    /// <summary>Shows a notification whatever window is in front (the game, say); clicking it runs <paramref name="click"/> with the window brought back.</summary>
+    public static void Show(Form owner, string title, string text, bool ok, Action click)
+    {
+        if (!owner.IsHandleCreated || owner.IsDisposed) return;
+        try
+        {
+            Hide(); // a fresh icon, so an earlier notification's click action can't run for this one
+            _icon = new NotifyIcon { Icon = owner.Icon ?? SystemIcons.Application, Text = "Modwright", Visible = true };
+            void Clicked(object? sender, EventArgs e)
+            {
+                if (owner.IsDisposed) return;
+                if (owner.WindowState == FormWindowState.Minimized) owner.WindowState = FormWindowState.Normal;
+                owner.Activate();
+                Hide();
+                click();
+            }
+            _icon.BalloonTipClicked += Clicked;
+            _icon.Click += Clicked;
+            _icon.ShowBalloonTip(10000, title, text.Length > 240 ? text[..237] + "..." : text, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        catch { /* a notification is a nicety */ }
+    }
+
     /// <summary>Takes the icon out of the notification area (also when the app closes).</summary>
     public static void Hide()
     {

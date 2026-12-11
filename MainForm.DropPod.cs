@@ -13,14 +13,19 @@ public sealed partial class MainForm
 {
     /// <summary>The game the Drop Pod shows: RimWorld.</summary>
     readonly IGameModule _dpGame = new RimWorldModule();
-    readonly ListView _dpList = new() { View = View.Details, FullRowSelect = true, HideSelection = false, Dock = DockStyle.Fill, ShowItemToolTips = true, CheckBoxes = true, AccessibleName = "Installed mods; ticked mods are active, in load order" };
-    readonly TextBox _dpFilter = new() { Width = 150, PlaceholderText = "Filter mods  (Ctrl+F)", AccessibleName = "Filter installed mods" };
+    readonly ListView _dpList = new() { View = View.Details, FullRowSelect = true, HideSelection = false, Dock = DockStyle.Fill, ShowItemToolTips = true, CheckBoxes = true, VirtualMode = true, AccessibleName = "Installed mods; ticked mods are active, in load order" };
+    readonly TextBox _dpFilter = new() { Width = 190, PlaceholderText = "Filter mods  (Ctrl+F)", AccessibleName = "Filter installed mods" };
     readonly ComboBox _dpModlist = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = "Modlist" };
     readonly ComboBox _dpInstance = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = "Instance" };
     readonly Label _dpGameText = new() { AutoSize = true, UseMnemonic = false, Tag = "fill" };
     readonly Label _dpCount = new Label { AutoSize = true, UseMnemonic = false }.Role(ThemeRole.Muted);
     readonly Label _dpNote = new Label { AutoSize = true, UseMnemonic = false, MaximumSize = new Size(900, 0), Visible = false };
+    /// <summary>The rows the mod list shows, in order. The list is virtual: it asks for a row only when it draws it, so a list of thousands of mods stays quick.</summary>
     readonly List<ListViewItem> _dpRows = new();
+    /// <summary>Where each mod's row is in <see cref="_dpRows"/>, by key.</summary>
+    readonly Dictionary<string, int> _dpRowAt = new(StringComparer.Ordinal);
+    /// <summary>The list ticked a box on its own during this click (it shouldn't for a virtual list, but if it does, the click mustn't undo it).</summary>
+    bool _dpNativeTick;
     readonly ListView _dpProblems = new() { View = View.Details, FullRowSelect = true, HideSelection = false, Dock = DockStyle.Fill, ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.None, AccessibleName = "Problems with the active mods" };
     readonly Label _dpProblemCount = new Label { AutoSize = true, UseMnemonic = false }.Role(ThemeRole.Muted);
     Button _dpSave = null!, _dpUndo = null!, _dpSort = null!, _dpMore = null!, _dpActivateDeps = null!, _dpDownload = null!, _dpUpdates = null!, _dpPlay = null!, _dpInstMore = null!;
@@ -65,7 +70,7 @@ public sealed partial class MainForm
         var saves = Btn("Saves...", async (_, _) => await ShowSavesAsync());
         Tip(saves, "See the saves of the picked instance (or the normal game), how each one's mods differ from the active ones, and use a save's mods");
         _dpPlay = Btn("Play", (_, _) => LaunchDropPod());
-        var test = Btn("Test", (_, _) => { if (LaunchDropPod() is { } log) OpenDropPodLog(log, watch: true); });
+        var test = Btn("Test", (_, _) => { if (LaunchDropPod(watchLog: false) is { } log) OpenDropPodLog(log, watch: true); });
         Tip(test, "Start the game and watch its log: errors and warnings are grouped as they come, with the mod most likely at fault");
         _dpInstMore = Btn("More ▾", (_, _) => ShowInstanceMenu());
         _dpTools = SmallBtn("Tools ▾", (_, _) => ShowDropPodTools());
@@ -83,16 +88,27 @@ public sealed partial class MainForm
         // A RimWorld list can hold hundreds of mods, so it is rebuilt once typing pauses; clearing shows everything at once.
         var filterPause = new Debouncer(150, FillDropPodList);
         Disposed += (_, _) => filterPause.Dispose();
+        Tip(_dpFilter, "Words match any column. Narrow it with tag:red, author:name, source:workshop|local|game, version:1.6, active:yes|no, problem:yes, note:text or id:; put - in front to leave out (-source:game)");
         _dpFilter.TextChanged += (_, _) => { if (_dpFilter.TextLength == 0) { filterPause.Cancel(); FillDropPodList(); } else filterPause.Poke(); };
         _dpFilter.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Escape && _dpFilter.TextLength > 0) { _dpFilter.Text = ""; e.SuppressKeyPress = true; }
             else if (e.KeyCode == Keys.Enter) { filterPause.Flush(); e.SuppressKeyPress = true; }
         };
-        _dpList.ItemChecked += (_, e) => DropPodTicked(e.Item);
+        _dpList.RetrieveVirtualItem += (_, e) => e.Item = _dpRows[e.ItemIndex];
+        _dpList.ItemChecked += (_, e) => { _dpNativeTick = true; DropPodTicked(e.Item); };
+        // A virtual list leaves its tick boxes to us: a click on the box or Space ticks and unticks.
+        _dpList.MouseDown += (_, _) => _dpNativeTick = false;
+        _dpList.MouseClick += (_, e) =>
+        {
+            if (_dpNativeTick || e.Button != MouseButtons.Left) return;
+            var hit = _dpList.HitTest(e.Location);
+            if (hit.Location == ListViewHitTestLocations.StateImage && hit.Item != null) ToggleDropPodRows(new[] { hit.Item });
+        };
         _dpList.KeyDown += (_, e) =>
         {
             if (e.Alt && e.KeyCode is Keys.Up or Keys.Down) { MoveDropPodMod(e.KeyCode == Keys.Up ? -1 : 1); e.Handled = e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Space && !e.Control && !e.Alt) { _dpNativeTick = false; ToggleDropPodRows(DropPodSelectedRows()); e.Handled = e.SuppressKeyPress = true; }
         };
         SetUpDropPodDragging();
         _dpSort = SmallBtn("Sort ▾", (_, _) => ShowSortMenu());
@@ -204,17 +220,19 @@ public sealed partial class MainForm
 
     void FillDropPodList()
     {
-        var keep = (_dpList.SelectedItems.Count > 0 ? _dpList.SelectedItems[0].Name : null);
-        var top = _dpList.TopItem?.Name; // kept, so a refill (undo, sort, rescan) doesn't jump back to the top
+        var keep = DropPodSelectedRows().Select(r => r.Name).ToList();
+        var top = _dpRows.Count > 0 && _dpList.IsHandleCreated && _dpList.VirtualListSize > 0 ? _dpList.TopItem?.Name : null; // kept, so a refill (undo, sort, rescan) doesn't jump back to the top
         _dpFilling = true;
         _dpList.BeginUpdate();
         try
         {
-            _dpList.Items.Clear();
+            _dpList.SelectedIndices.Clear();
             _dpRows.Clear();
-            if (_dpScan == null) { _dpCount.Text = ""; return; }
+            _dpRowAt.Clear();
+            if (_dpScan == null) { _dpList.VirtualListSize = 0; _dpCount.Text = ""; return; }
             var byId = _dpScan.ById();
-            var filter = _dpFilter.Text.Trim();
+            var filter = new ModFilter(_dpFilter.Text.Trim());
+            var problems = _dpFound.Select(p => p.Mod).ToHashSet(StringComparer.Ordinal);
             var version = _dpScan.Install.Version;
             void Add(string key, ModManifest? m, bool active)
             {
@@ -224,8 +242,9 @@ public sealed partial class MainForm
                     m == null ? "Not installed" : m.Source switch { ModSource.Official => "Game", ModSource.Local => "Mods folder", _ => "Workshop" },
                     m == null ? "" : string.Join(", ", m.SupportedVersions), "", "", "",
                 };
-                if (DropPodNotes.Get(key) is { } note) { cells[DropPodTagColumn] = note.Color.Length > 0 ? "● " + Localizer.T(note.Color) : ""; cells[DropPodTagColumn + 1] = note.Note; }
-                if (filter.Length > 0 && !cells.Any(c => c.Contains(filter, StringComparison.OrdinalIgnoreCase)) && !(DropPodNotes.Get(key)?.Color.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false)) return;
+                var note = DropPodNotes.Get(key);
+                if (note != null) { cells[DropPodTagColumn] = note.Color.Length > 0 ? "● " + Localizer.T(note.Color) : ""; cells[DropPodTagColumn + 1] = note.Note; }
+                if (!filter.IsEmpty && !filter.Matches(new ModFilterRow(m, cells, active, problems.Contains(key), note?.Color ?? "", note?.Note ?? ""))) return;
                 var it = new ListViewItem(cells) { Tag = m, Name = key, Checked = active, UseItemStyleForSubItems = false };
                 var tip = new List<string>();
                 if (m == null) tip.Add($"In the mod list, but not installed. {_dpGame.Name} skips it.");
@@ -236,18 +255,58 @@ public sealed partial class MainForm
                     tip.AddRange(m.Issues);
                 }
                 it.ToolTipText = string.Join("\n", tip);
+                _dpRowAt[key] = _dpRows.Count;
                 _dpRows.Add(it);
             }
             foreach (var key in _dpActive) Add(key, byId.GetValueOrDefault(key), true);
             var active = _dpActive.ToHashSet();
             foreach (var m in _dpScan.Mods.Where(m => !active.Contains(m.Key)).DistinctBy(m => m.Key)) Add(m.Key, m, false);
-            _dpList.Items.AddRange(_dpRows.ToArray());
-            if (top != null && _dpList.Items[top] is { } topRow)
-                try { _dpList.TopItem = topRow; } catch { } // only once the list has a handle
-            if (keep != null && _dpList.Items[keep] is { } again) { again.Selected = again.Focused = true; again.EnsureVisible(); }
+            _dpList.VirtualListSize = _dpRows.Count;
+            if (top != null && _dpRowAt.TryGetValue(top, out var t))
+                try { _dpList.TopItem = _dpList.Items[t]; } catch (InvalidOperationException) { } // only once the list has a handle
+            SelectDropPodRows(keep);
             NumberDropPodRows();
         }
         finally { _dpList.EndUpdate(); _dpFilling = false; }
+    }
+
+    /// <summary>The selected rows of the (virtual) mod list.</summary>
+    List<ListViewItem> DropPodSelectedRows() => _dpList.SelectedIndices.Cast<int>().Where(i => i < _dpRows.Count).Select(i => _dpRows[i]).ToList();
+
+    /// <summary>The first selected row, or null.</summary>
+    ListViewItem? DropPodSelected => _dpList.SelectedIndices.Count > 0 && _dpList.SelectedIndices[0] < _dpRows.Count ? _dpRows[_dpList.SelectedIndices[0]] : null;
+
+    /// <summary>The mod's row, when the filter shows it.</summary>
+    ListViewItem? DropPodRow(string key) => _dpRowAt.TryGetValue(key, out var i) ? _dpRows[i] : null;
+
+    /// <summary>Selects the rows of these mods (those the filter shows), the first focused and scrolled to.</summary>
+    void SelectDropPodRows(IReadOnlyList<string> keys)
+    {
+        _dpList.SelectedIndices.Clear();
+        var first = -1;
+        foreach (var k in keys)
+            if (_dpRowAt.TryGetValue(k, out var i))
+            {
+                _dpList.SelectedIndices.Add(i);
+                if (first < 0) first = i;
+            }
+        if (first < 0) return;
+        _dpList.FocusedItem = _dpList.Items[first];
+        _dpList.EnsureVisible(first);
+    }
+
+    /// <summary>Ticks or unticks rows by hand (a virtual list doesn't do it by itself): all of them on when any is off, else all off.</summary>
+    void ToggleDropPodRows(IReadOnlyList<ListViewItem> rows)
+    {
+        if (rows.Count == 0 || _dpBusy) return;
+        var on = rows.Any(r => !r.Checked);
+        foreach (var r in rows)
+        {
+            if (r.Checked == on) continue;
+            r.Checked = on;
+            DropPodTicked(r);
+        }
+        _dpList.Invalidate();
     }
 
     /// <summary>Load-order numbers, counts, colours and buttons after the active list changed.</summary>
@@ -255,6 +314,7 @@ public sealed partial class MainForm
     {
         var pos = _dpActive.Select((k, i) => (k, i)).ToDictionary(x => x.k, x => x.i + 1);
         foreach (var it in _dpRows) it.SubItems[5].Text = pos.TryGetValue(it.Name, out var p) ? p.ToString() : "";
+        _dpList.Invalidate();
         if (_dpScan != null)
         {
             var byId = _dpScan.ById(); // once, not once per active mod
@@ -335,10 +395,8 @@ public sealed partial class MainForm
     void SelectProblemMod()
     {
         if (_dpProblems.SelectedItems.Count == 0 || _dpProblems.SelectedItems[0].Tag is not ModProblem p) return;
-        if (_dpList.Items[p.Mod] is not { } row) return;
-        _dpList.SelectedItems.Clear();
-        row.Selected = row.Focused = true;
-        row.EnsureVisible();
+        if (!_dpRowAt.ContainsKey(p.Mod)) return;
+        SelectDropPodRows(new[] { p.Mod });
         _dpList.Focus();
     }
 
@@ -514,8 +572,8 @@ public sealed partial class MainForm
 
     void MoveDropPodMod(int by)
     {
-        if (_dpList.SelectedItems.Count == 0) return;
-        var key = _dpList.SelectedItems[0].Name;
+        if (DropPodSelected is not { } sel) return;
+        var key = sel.Name;
         var i = _dpActive.IndexOf(key);
         var j = i + by;
         if (i < 0 || j < 0 || j >= _dpActive.Count) return;
@@ -524,20 +582,10 @@ public sealed partial class MainForm
         _dpDirty = true;
         // The two rows trade places where they are, so the list doesn't redraw from the top and holding Alt+Down
         // walks a mod down smoothly. A filter can hide the neighbour; then the list is filled again.
-        var moved = _dpList.Items[key];
-        var other = _dpList.Items[_dpActive[i]];
-        if (moved == null || other == null || Math.Abs(moved.Index - other.Index) != 1) { FillDropPodList(); return; }
-        var to = other.Index;
-        _dpFilling = true;
-        _dpList.BeginUpdate();
-        try
-        {
-            _dpList.Items.Remove(moved);
-            _dpList.Items.Insert(to, moved);
-            moved.Selected = moved.Focused = true;
-            moved.EnsureVisible();
-        }
-        finally { _dpList.EndUpdate(); _dpFilling = false; }
+        if (!_dpRowAt.TryGetValue(key, out var a) || !_dpRowAt.TryGetValue(_dpActive[i], out var b) || Math.Abs(a - b) != 1) { FillDropPodList(); return; }
+        (_dpRows[a], _dpRows[b]) = (_dpRows[b], _dpRows[a]);
+        (_dpRowAt[_dpRows[a].Name], _dpRowAt[_dpRows[b].Name]) = (a, b);
+        SelectDropPodRows(new[] { key });
         NumberDropPodRows();
     }
 
@@ -553,8 +601,8 @@ public sealed partial class MainForm
         _dpList.Controls.Add(_dpDropLine);
         _dpList.ItemDrag += (_, e) =>
         {
-            if (_dpBusy || _dpBisect != null || _dpList.SelectedItems.Count == 0) return;
-            var keys = _dpList.SelectedItems.Cast<ListViewItem>().Select(i => i.Name).ToList();
+            var keys = DropPodSelectedRows().Select(i => i.Name).ToList();
+            if (_dpBusy || _dpBisect != null || keys.Count == 0) return;
             _dpList.DoDragDrop(new DataObject("ModwrightDropPodMods", keys), DragDropEffects.Move);
             _dpDropLine.Visible = false;
         };
@@ -566,15 +614,15 @@ public sealed partial class MainForm
             // Scroll when the mouse is near the top or bottom edge.
             if (_dpList.TopItem is { } top)
             {
-                if (pt.Y < top.Bounds.Height && top.Index > 0) _dpList.Items[top.Index - 1].EnsureVisible();
-                else if (pt.Y > _dpList.ClientSize.Height - top.Bounds.Height && _dpList.GetItemAt(4, _dpList.ClientSize.Height - 2) is { } last && last.Index + 1 < _dpList.Items.Count)
-                    _dpList.Items[last.Index + 1].EnsureVisible();
+                if (pt.Y < top.Bounds.Height && top.Index > 0) _dpList.EnsureVisible(top.Index - 1);
+                else if (pt.Y > _dpList.ClientSize.Height - top.Bounds.Height && _dpList.GetItemAt(4, _dpList.ClientSize.Height - 2) is { } last && last.Index + 1 < _dpRows.Count)
+                    _dpList.EnsureVisible(last.Index + 1);
             }
             var row = _dpList.GetItemAt(4, pt.Y);
             if (row == null || !row.Checked)
             {
                 // Past the active mods: they go to the end of the load order, shown under the last active row.
-                var lastActive = _dpList.Items.Cast<ListViewItem>().LastOrDefault(i => i.Checked);
+                var lastActive = _dpRows.FindLastIndex(i => i.Checked) is var at and >= 0 ? _dpList.Items[at] : null;
                 _dpDropAt = (null, true);
                 ShowDropLine(lastActive, below: true);
                 return;
@@ -594,10 +642,7 @@ public sealed partial class MainForm
             _dpActive = moved;
             _dpDirty = true;
             FillDropPodList();
-            _dpList.SelectedItems.Clear();
-            foreach (var k in keys)
-                if (_dpList.Items[k] is { } it) it.Selected = true;
-            if (_dpList.Items[keys[0]] is { } first) { first.Focused = true; first.EnsureVisible(); }
+            SelectDropPodRows(keys);
         };
     }
 
@@ -1073,7 +1118,8 @@ public sealed partial class MainForm
     /// its frozen mods. Returns the log file it will write, or null when it did not start.
     /// </summary>
     /// <param name="checkSave">Offer a copy of the newest save when this list differs from its mods (off during the broken-mod search).</param>
-    string? LaunchDropPod(bool checkSave = true)
+    /// <param name="watchLog">Follow the log in the background and notify about new errors (off when the log window watches it, or during the broken-mod search).</param>
+    string? LaunchDropPod(bool checkSave = true, bool watchLog = true)
     {
         if (_dpScan == null) return null;
         // Yes saves and starts in one go; No starts with the list the game already has.
@@ -1096,6 +1142,7 @@ public sealed partial class MainForm
         catch (Exception e) { ShowDropPodGame($"Could not start {_dpGame.Name}: " + e.Message); return null; }
         var byId = _dpScan.ById();
         MeasureLoadTime(game, log, DropPodSetupName, ActiveFromGame(), _dpActive.Where(byId.ContainsKey).ToDictionary(k => k, k => byId[k].DisplayName));
+        if (watchLog) WatchLogWhilePlaying(game, log);
         Say(_dpInst != null ? $"Started RimWorld with the instance {_dpInst.Name}." : $"Started {_dpGame.Name}.");
         return log;
     }

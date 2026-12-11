@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.3.0
+
+Ten upgrades: five for mod authors, five for players.
+
+- **Check every mod against the game's code.** Right-click a mod > RimWorld > Check every mod against the game's
+  code reads each mod's DLLs and lists what the installed RimWorld (or another build you pick, such as a beta's
+  Assembly-CSharp.dll) would break: Harmony patches whose method is gone or lost a parameter the patch names, and
+  game methods and fields the code calls that are gone or take other arguments. Catch a game update's breakage
+  before players do.
+- **Saves stay loadable.** RimWorld > Check saves still load compares a mod with the version players have and lists
+  defs that are gone, classes saves store by name that are gone, and values ExposeData no longer reads under their old
+  label. With Keep a zip of each upload on, every upload runs it and warns in the log.
+- **Multiplayer check.** RimWorld > Multiplayer check points at System.Random, Unity's random, the clock, new Guids
+  and threads in a mod's game code (drawing and window code is left out), and says whether it uses the Multiplayer API.
+- **Translation kit.** RimWorld > Translations shows each language's coverage of the English Keyed texts and def
+  labels and descriptions, fills gaps with English stubs (_Untranslated.xml), adds a language, and exports and
+  imports a CSV sheet for translators.
+- **Comment inbox.** On Steam > Comment inbox shows the newest comments on all your mods in one list, flags the ones
+  that sound like a bug report, and keeps a handled mark per comment.
+- **Def explorer.** Drop Pod > Tools > Def explorer searches every def of the game, the DLC and the active mods and
+  shows who defines it, which patches change it in what order, and its final XML.
+- **Live log watch.** After Play, the game's log is followed and each new error puts up a notification naming the mod
+  most likely at fault; clicking it opens the log. When the game closes, the Drop Pod sums up the errors. Turn it off
+  under Tools.
+- **Save cleaner.** Drop Pod > Tools > Clean a save of removed mods counts and removes what mods that are no longer
+  active left in a save (things, hediffs, components, list entries) and takes them out of its mod list, after a backup.
+- **Mod settings manager.** Drop Pod > Tools > Mod settings lists every mod's settings file: view it, compare it with
+  another instance, reset it to defaults, or copy it to another instance.
+- **Big modlists stay fast, and search does more.** The Drop Pod's mod list only draws the rows on screen, so
+  thousands of mods scroll and filter quickly. The filter takes `tag:`, `author:`, `source:`, `version:`, `active:`,
+  `problem:`, `note:` and `id:`, and `-` to leave out. Space ticks the selected mods.
+
 ## 2.2.1
 
 - **Rebuild and upload builds the branch you upload from.** When Options > Uploading > Upload from names a branch
