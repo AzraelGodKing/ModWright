@@ -1,13 +1,13 @@
 {
-  "version": "2.1.1",
+  "version": "2.3.0",
   "description": "Upload Steam Workshop mod updates without remembering SteamCMD commands.",
   "homepage": "https://github.com/AzraelGodKing/ModWright",
   "license": "MIT",
   "notes": "SteamCMD Helper downloads SteamCMD itself the first time it needs it (Options > Install SteamCMD).",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/AzraelGodKing/ModWright/releases/download/v2.1.1/SteamCmdHelper-2.1.1-win-x64.exe#/SteamCmdHelper.exe",
-      "hash": "c15da133172a22cf0a3c61a10c985273ab53503f7128ea107b36d4eb5cf25e20"
+      "url": "https://github.com/AzraelGodKing/ModWright/releases/download/v2.3.0/SteamCmdHelper-2.3.0-win-x64.exe#/SteamCmdHelper.exe",
+      "hash": "0dbe5d6c5935f4690de60a7f7fa782e723d8e8d9fea8a273fc48a8b3e8cb8ffa"
     }
   },
   "bin": "SteamCmdHelper.exe",
