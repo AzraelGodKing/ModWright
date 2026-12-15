@@ -127,10 +127,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           dotnet tool install -g vpk --version 1.2.161
+          # --packTitle names the shortcuts, the installer window and the Installed apps entry; an update from an earlier
+          # title renames the existing shortcuts and that entry. --packId must stay AzraelGodKing.SteamCMDHelper: it is
+          # the install folder, the uninstall key and the update feed, so a new id would install a second copy.
           vpk download github --repoUrl "https://github.com/$GITHUB_REPOSITORY" --token "$GH_TOKEN" -o out/vpk \
             || echo "No earlier Velopack release to make a delta from."
           vpk pack --packId AzraelGodKing.SteamCMDHelper --packVersion "$VERSION" --packDir out/velopack \
-            --mainExe SteamCmdHelper.exe --packTitle "SteamCMD Helper" --packAuthors AzraelGodKing --icon Assets/app.ico \
+            --mainExe SteamCmdHelper.exe --packTitle "Modwright" --packAuthors AzraelGodKing --icon Assets/app.ico \
             --noPortable -o out/vpk
           ls -l out/vpk
 
@@ -138,7 +141,7 @@ jobs:
         run: |
           mkdir dist
           # Velopack finds its packages by these exact names, so only the Setup.exe is renamed.
-          cp out/vpk/AzraelGodKing.SteamCMDHelper-win-Setup.exe "dist/SteamCmdHelper-$VERSION-Setup.exe"
+          cp out/vpk/AzraelGodKing.SteamCMDHelper-win-Setup.exe "dist/Modwright-$VERSION-Setup.exe"
           cp out/vpk/AzraelGodKing.SteamCMDHelper-"$VERSION"-*.nupkg out/vpk/releases.win.json out/vpk/assets.win.json out/vpk/RELEASES dist/
           cp out/standalone/SteamCmdHelper.exe "dist/SteamCmdHelper-$VERSION-win-x64.exe"
           (cd out/portable && 7z a -tzip "../../dist/SteamCmdHelper-$VERSION-win-x64-framework-dependent.zip" . > /dev/null)
@@ -151,7 +154,7 @@ jobs:
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --title "SteamCMD Helper $VERSION" --notes-file notes.md $prerelease
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Modwright $VERSION" --notes-file notes.md $prerelease
 
   # After a release: point the Scoop manifest in bucket/ at it (as a pull request), and send the new version to winget
   # once the package is in winget-pkgs and a WINGET_TOKEN secret is set. Neither can fail the release.
