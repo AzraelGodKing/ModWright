@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.1
+
+- **The installer says Modwright.** The Setup.exe is now `Modwright-<version>-Setup.exe`, and the installer, the Start
+  menu and desktop shortcuts and the Installed apps entry are named Modwright. Updating an existing install renames its
+  shortcuts and entry in place; it stays one install, in the same folder, with the same settings.
+- **New icon.** A two-tone M, white for "Mod" and blue for "wright", like the name in the app's header.
+
 ## 2.3.0
 
 Ten upgrades: five for mod authors, five for players.

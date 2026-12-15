@@ -32,7 +32,7 @@ Studios. Steam and SteamCMD are trademarks of Valve Corporation; RimWorld is a t
 
 Each [GitHub Release](../../releases) has:
 
-- `SteamCmdHelper-<version>-Setup.exe`: installs the app for your Windows user (no administrator rights) with Start
+- `Modwright-<version>-Setup.exe`: installs the app for your Windows user (no administrator rights) with Start
   menu and desktop shortcuts, and keeps it up to date the way most desktop apps do: a separate updater
   ([Velopack](https://velopack.io)) swaps in the new version after the app has closed, downloading only what changed.
   Recommended. Uninstall it from Windows' **Installed apps**; your settings stay in `%LocalAppData%\SteamCmdHelper`.
