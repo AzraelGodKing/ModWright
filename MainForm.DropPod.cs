@@ -300,13 +300,24 @@ public sealed partial class MainForm
     {
         if (rows.Count == 0 || _dpBusy) return;
         var on = rows.Any(r => !r.Checked);
-        foreach (var r in rows)
+        var change = rows.Where(r => r.Checked != on).ToList();
+        if (change.Count == 0) return;
+        // All the ticks first, then one recount: counting, colouring and the problem check once per row froze the
+        // window for seconds when hundreds of rows were ticked at once. It is also one step for Undo.
+        DropPodEdit();
+        var active = _dpActive.ToHashSet();
+        foreach (var r in change)
         {
-            if (r.Checked == on) continue;
             r.Checked = on;
-            DropPodTicked(r);
+            if (on && active.Add(r.Name)) _dpActive.Add(r.Name);
         }
-        _dpList.Invalidate();
+        if (!on)
+        {
+            var off = change.Select(r => r.Name).ToHashSet();
+            _dpActive.RemoveAll(off.Contains);
+        }
+        _dpDirty = true;
+        NumberDropPodRows();
     }
 
     /// <summary>Load-order numbers, counts, colours and buttons after the active list changed.</summary>

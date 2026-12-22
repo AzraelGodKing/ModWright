@@ -241,7 +241,7 @@ public sealed class Publisher
         }
         finally
         {
-            if (!keep) TryDelete(p!.StageRoot);
+            if (!keep) await OffThread(() => TryDelete(p!.StageRoot));
         }
     }
 
@@ -340,7 +340,8 @@ public sealed class Publisher
         }
         finally
         {
-            foreach (var (_, p) in ready) if (!keep.Contains(p.StageRoot)) TryDelete(p.StageRoot);
+            var drop = ready.Select(r => r.Item.StageRoot).Where(r => !keep.Contains(r)).ToList();
+            await OffThread(() => { foreach (var root in drop) TryDelete(root); });
             await DropAheadAsync();
         }
     }
@@ -361,7 +362,7 @@ public sealed class Publisher
         if (notes.Length == 0 && typed == null && !FromRef)
             return (new PublishResult(false, $"{_cfg.Changelog} has no entry for version {(m.Version.Length > 0 ? m.Version : "(unknown)")}."), null);
         var ahead = TakeAhead(m);
-        if (ahead == null) SweepStale(_tempRoot, StaleAfter);
+        if (ahead == null) await OffThread(() => SweepStale(_tempRoot, StaleAfter));
         var stageRoot = ahead?.Root ?? NewStageRoot();
         var stage = Path.Combine(stageRoot, ProjectConfig.Norm(m.RelPath));
         Directory.CreateDirectory(stageRoot);
@@ -373,7 +374,7 @@ public sealed class Publisher
         {
             At("Packaging...", 10);
             if (ahead != null) await ahead.Value.Done;
-            else await PackageAsync(m, stageRoot, stage, ct);
+            else await Task.Run(() => PackageAsync(m, stageRoot, stage, ct), ct);
             File.Delete(Path.Combine(stage, ModInfo.TestIdFile)); // a test item's id is for this PC, not for players
 
             // From another commit, the version and change note are that commit's, read from the package.
@@ -390,13 +391,17 @@ public sealed class Publisher
 
             foreach (var broken in SteamText.Problems(sent)) Say($"Warning: the change note {broken}, so its formatting will look broken on Steam.");
 
-            var report = PackageCheck.Inspect(stage, hash: ManifestDir != null || VerifyUploads);
-            var last = ManifestDir != null && m.OnSteam ? PackageDiffs.Load(ManifestDir, m.WorkshopId!) : null;
-            if (last != null) report = report with { Diff = PackageDiffs.Compare(last, report.Files) };
-            // git archive only has what git tracks, so anything ignored (a built .dll above all) would silently stay behind.
-            // From another commit the working folder is a different version, so there is nothing to compare with.
             var gitPackaging = IsGit;
-            if (gitPackaging && !FromRef) report = report with { LeftOut = PackageCheck.LeftOut(m.Dir, report.Files, PackageExclude) };
+            var report = await OffThread(() =>
+            {
+                var r = PackageCheck.Inspect(stage, hash: ManifestDir != null || VerifyUploads);
+                var last = ManifestDir != null && m.OnSteam ? PackageDiffs.Load(ManifestDir, m.WorkshopId!) : null;
+                if (last != null) r = r with { Diff = PackageDiffs.Compare(last, r.Files) };
+                // git archive only has what git tracks, so anything ignored (a built .dll above all) would silently stay behind.
+                // From another commit the working folder is a different version, so there is nothing to compare with.
+                if (gitPackaging && !FromRef) r = r with { LeftOut = PackageCheck.LeftOut(m.Dir, r.Files, PackageExclude) };
+                return r;
+            }, ct);
             Packaged?.Invoke(m, report);
             if (report.Files.Count == 0) return (new PublishResult(false, "The package is empty, so the upload would remove every file from the item on Steam."), null);
             var missing = PackageCheck.MissingRequired(report.Files, _cfg.RequiredInPackage());
@@ -410,14 +415,14 @@ public sealed class Publisher
                     "layout's BuiltFiles (for example \"1.6/Assemblies/*.dll\"), or delete it if it is left over."), null);
             // The DLLs are rarely in git, so a build left over from an older version is easy to ship. From another commit
             // the working folder's code is not what is packaged, so only the Defs are compared then.
-            var dlls = BuiltDllCheck.Check(stage, FromRef ? null : m.Dir);
+            var dlls = await OffThread(() => BuiltDllCheck.Check(stage, FromRef ? null : m.Dir), ct);
             var stale = dlls.Where(f => f.Level == DllCheckLevel.Block).Select(f => f.Message).ToList();
             foreach (var f in dlls.Where(f => f.Level == DllCheckLevel.Warn)) Say("Warning: " + f.Message);
             if (stale.Count > 0)
             {
-                var canRebuild = !rebuilt && (FromRef
+                var canRebuild = !rebuilt && await OffThread(() => FromRef
                     ? ModScanner.Git(_repo, $"ls-tree -r --name-only {GitRef} -- \"{m.RelPath}/Source\"").Split('\n').Any(f => f.Trim().EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-                    : BuiltDllCheck.Projects(m.Dir).Count > 0);
+                    : BuiltDllCheck.Projects(m.Dir).Count > 0, ct);
                 var choice = canRebuild && RebuildStaleDlls ? StaleDllChoice.Rebuild : UploadStaleDlls?.Invoke(m, stale, canRebuild) ?? StaleDllChoice.Stop;
                 if (choice == StaleDllChoice.Rebuild && canRebuild)
                 {
@@ -432,7 +437,7 @@ public sealed class Publisher
                     // checked out or changed, and package its DLLs instead of the working folder's.
                     var tree = Path.Combine(_tempRoot, StagePrefix + "build_" + Guid.NewGuid().ToString("N")[..8]);
                     Say($"Rebuilding from {GitRef} in a separate checkout...");
-                    var (added, addOut) = GitOps.Run(_repo, "worktree", "add", "-q", "--detach", tree, GitRef!);
+                    var (added, addOut) = await OffThread(() => GitOps.Run(_repo, "worktree", "add", "-q", "--detach", tree, GitRef!), ct);
                     if (added != 0) return (new PublishResult(false, $"Could not check out {GitRef} to rebuild it: {addOut.Trim()}"), null);
                     try
                     {
@@ -444,8 +449,7 @@ public sealed class Publisher
                     finally
                     {
                         lock (_builtAt) _builtAt.Remove(m.Dir);
-                        GitOps.Run(_repo, "worktree", "remove", "--force", tree);
-                        TryDelete(tree);
+                        await OffThread(() => { GitOps.Run(_repo, "worktree", "remove", "--force", tree); TryDelete(tree); });
                     }
                 }
                 if (choice != StaleDllChoice.UploadAnyway)
@@ -454,8 +458,8 @@ public sealed class Publisher
                 foreach (var s in stale) Say("Warning (uploading anyway): " + s + ".");
             }
             // Saves players made with the last upload must still load: compare with that upload's kept package.
-            if (PackageArchiveDir != null && m.OnSteam && !TestItems) WarnSaveBreaks(m, stage);
-            var secrets = SecretScan.Find(stage, report.Files);
+            if (PackageArchiveDir != null && m.OnSteam && !TestItems) await OffThread(() => WarnSaveBreaks(m, stage));
+            var secrets = await OffThread(() => SecretScan.Find(stage, report.Files), ct);
             var certain = secrets.Where(h => h.Certain).ToList();
             if (certain.Count > 0) return (new PublishResult(false, SecretScan.StopMessage(certain)), null);
             foreach (var h in secrets) Say($"Warning: the package has {h.Describe()}. Check it is not a real key before players get it.");
@@ -535,7 +539,7 @@ public sealed class Publisher
         }
         finally
         {
-            if (!handedOver) TryDelete(stageRoot);
+            if (!handedOver) await OffThread(() => TryDelete(stageRoot));
         }
     }
 
@@ -638,7 +642,7 @@ public sealed class Publisher
             if (SentDescriptions != null && p.Page?.Description != null) DescriptionSync.Remember(id, p.Page.Description, SentDescriptions);
             if (PackageArchiveDir != null)
             {
-                try { Say("Kept a copy of the package: " + PackageArchive.Save(PackageArchiveDir, id, version, Path.Combine(p.StageRoot, ProjectConfig.Norm(m.RelPath)))); }
+                try { Say("Kept a copy of the package: " + await OffThread(() => PackageArchive.Save(PackageArchiveDir, id, version, Path.Combine(p.StageRoot, ProjectConfig.Norm(m.RelPath))))); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("Warning: could not keep a copy of the package: " + e.Message); }
             }
         }
@@ -663,7 +667,7 @@ public sealed class Publisher
             d = await WorkshopDownload.DownloadAsync(_steamCmd, _account, _cfg.AppId, id, null, ct);
         }
         if (!d.Ok) { Say("Warning: could not download the item back to check it: " + d.Message); return; }
-        try { foreach (var line in WorkshopDownload.Describe(WorkshopDownload.Compare(sent, d.Folder!), "this upload")) Say(line); }
+        try { foreach (var line in WorkshopDownload.Describe(await OffThread(() => WorkshopDownload.Compare(sent, d.Folder!), ct), "this upload")) Say(line); }
         finally { WorkshopDownload.Forget(_steamCmd, d.Folder); }
     }
 
@@ -915,6 +919,15 @@ public sealed class Publisher
     }
 
     static void TryDelete(string dir) { try { Directory.Delete(dir, true); } catch { } }
+
+    /// <summary>
+    /// Runs disk-heavy work (copying, unzipping, hashing, scanning every file) on a worker thread. The upload is started
+    /// from the window, so without this the window stops drawing and Cancel does nothing while a big package is built.
+    /// Questions and log lines still come back on the caller's thread after each await.
+    /// </summary>
+    static Task<T> OffThread<T>(Func<T> work, CancellationToken ct = default) => Task.Run(work, ct);
+
+    static Task OffThread(Action work) => Task.Run(work);
 
     internal static async Task<int> RunProcAsync(string file, IEnumerable<string> args, string workDir, Action<string> onLine, CancellationToken ct)
     {

@@ -107,4 +107,19 @@ public sealed class SaveTests : IDisposable
         Assert.True(Saves.Compare(saves[0], new[] { "brrainz.harmony", "ludeon.rimworld", "a.mod" }, scan, _game).Matches);
         Assert.Equal(new[] { "brrainz.harmony", "ludeon.rimworld", "a.mod" }, saves[1].Mods.Match(scan, _game).Installed);
     }
+
+    [Fact]
+    public void Asking_for_the_newest_saves_reads_only_those()
+    {
+        var old = WriteSave("Old", Meta);
+        File.SetLastWriteTime(old, DateTime.Now.AddDays(-3));
+        var broken = WriteSave("Broken", "not a save");
+        File.SetLastWriteTime(broken, DateTime.Now.AddDays(-2));
+        WriteSave("New", Meta);
+        var install = _rw.Install();
+
+        Assert.Equal(new[] { "New" }, Saves.List(_game, install, max: 1).Select(s => s.Name));
+        Assert.Equal(new[] { "New", "Broken" }, Saves.List(_game, install, max: 2).Select(s => s.Name));
+        Assert.Equal(3, Saves.List(_game, install).Count);
+    }
 }

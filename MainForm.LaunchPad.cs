@@ -23,7 +23,7 @@ public sealed partial class MainForm
         var live = rw.DropDownItems.Add("&Play it live in RimWorld", null, (_, _) => { if (SelectedMod() is { } m) TogglePlayLive(m); });
         rw.DropDownItems.Add(new ToolStripSeparator());
         rw.DropDownItems.Add("Edit &About.xml...", null, (_, _) => { if (SelectedMod() is { } m) EditAboutXml(m); });
-        rw.DropDownItems.Add("Compatibility &grid...", null, (_, _) => ShowCompatibilityGrid());
+        rw.DropDownItems.Add("Compatibility &grid...", null, async (_, _) => await ShowCompatibilityGridAsync());
         rw.DropDownItems.Add("Read a p&layer's log...", null, async (_, _) => await ReadPlayerLogAsync());
         AddCheckMenus(rw, steam);
         menu.Items.Add(rw);
@@ -218,21 +218,22 @@ public sealed partial class MainForm
     }
 
     /// <summary>Right-click > RimWorld > Compatibility grid: each mod's clean-colony result per game version it supports.</summary>
-    void ShowCompatibilityGrid()
+    async Task ShowCompatibilityGridAsync()
     {
-        var own = _mods.Select(m => (Info: m, Mod: _dpGame.ReadMod(m.Dir, ModSource.Local))).Where(x => x.Mod != null).ToList();
+        var mods = _mods.ToList();
+        var game = _dpGame;
+        var own = await Task.Run(() => mods.Select(m => (Info: m, Mod: game.ReadMod(m.Dir, ModSource.Local))).Where(x => x.Mod != null).ToList());
         var versions = own.SelectMany(x => x.Mod!.SupportedVersions).Select(GameVersion.Short).Where(v => v.Length > 0).Distinct()
             .OrderBy(v => Version.TryParse(v, out var p) ? p : new Version(0, 0)).ToList();
         var installed = _dpScan?.Install.Version is { } iv ? GameVersion.Short(iv) : null;
         var cols = new List<(string, int)> { ("Mod", 200) };
         cols.AddRange(versions.Select(v => (v + (v == installed ? " (installed)" : ""), 110)));
         var rec = CleanTests;
-        var w = new ListWindow("Compatibility grid",
-            "The last clean-colony test of each mod on each RimWorld version it says it supports. Only the installed version can be tested; " +
-            "to fill in another column, switch RimWorld's beta in Steam (Properties > Betas) and test again.",
-            cols.ToArray(), size: new Size(Math.Min(1200, 260 + 110 * versions.Count), 480));
-        foreach (var (info, mod) in own)
+        // Each tested mod's whole folder is hashed to see whether it changed since its test: on a worker thread, so the
+        // window doesn't stall while big mods are read.
+        var rows = await Task.Run(() => own.Select(x =>
         {
+            var (info, mod) = x;
             var hash = new Lazy<string>(() => CleanTest.FolderHash(info.Dir));
             var worst = Tone.Normal;
             var cells = new List<string> { info.Name };
@@ -246,8 +247,14 @@ public sealed partial class MainForm
                 if (r.Errors > 0) worst = Tone.Error;
                 else if (stale.Length > 0 && worst != Tone.Error) worst = Tone.Warn;
             }
-            w.AddRow(info, worst, cells.ToArray());
-        }
+            return (info, worst, cells: cells.ToArray());
+        }).ToList());
+        if (IsDisposed) return;
+        var w = new ListWindow("Compatibility grid",
+            "The last clean-colony test of each mod on each RimWorld version it says it supports. Only the installed version can be tested; " +
+            "to fill in another column, switch RimWorld's beta in Steam (Properties > Betas) and test again.",
+            cols.ToArray(), size: new Size(Math.Min(1200, 260 + 110 * versions.Count), 480));
+        foreach (var (info, worst, cells) in rows) w.AddRow(info, worst, cells);
         w.AddButton("&Test the selected mod", async () => { if (w.Selected is ModInfo m) { w.Close(); await CleanColonyTestAsync(m); } }, needsRow: true, primary: true);
         w.AddClose();
         w.Show(this);
@@ -325,12 +332,16 @@ public sealed partial class MainForm
         if (_dpScan is { } scan)
             lines.AddRange(await Task.Run(() => picked.SelectMany(m => PatchMisses(m, scan)).ToList()));
         if (!test && RepoIsGit)
-            foreach (var m in picked.Where(m => m.OnSteam))
+        {
+            // git reads every mod's commits since its last upload: on a worker thread, so pressing Upload doesn't stall the window.
+            var bumps = await Task.Run(() => picked.Where(m => m.OnSteam).Select(m => (m, s: SuggestedBump(m), last: LastUploadedVersion(m))).ToList());
+            foreach (var (m, bump, lastUp) in bumps)
             {
-                if (SuggestedBump(m) is not { Part: not ModScanner.Bump.Patch } s || LastUploadedVersion(m) is not { } last) continue;
+                if (bump is not { Part: not ModScanner.Bump.Patch } s || lastUp is not { } last) continue;
                 if (ModScanner.NextVersion(last, s.Part) is { } wanted && !BumpSuggestion.AtLeast(m.Version, wanted))
                     lines.Add($"{m.Name}'s commits since v{last} suggest a {s.Part.ToString().ToLowerInvariant()} release (v{wanted} or later; \"{s.Reason}\"), but it goes up as v{m.Version}.");
             }
+        }
         return lines;
     }
 

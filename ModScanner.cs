@@ -436,9 +436,13 @@ public static class ModScanner
                 CreateNoWindow = true
             };
             using var p = Process.Start(psi)!;
-            var o = p.StandardOutput.ReadToEnd();
-            p.WaitForExit(15000);
-            return o;
+            // Both pipes are drained at once: git can write many warnings (CRLF ones on every changed file), and an
+            // unread stderr pipe that fills up stops git, so stdout never ends and this would wait forever.
+            var err = p.StandardError.ReadToEndAsync();
+            var o = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(15000)) { try { p.Kill(true); } catch { } return ""; }
+            _ = err.Result;
+            return o.Result;
         }
         catch { return ""; }
     }

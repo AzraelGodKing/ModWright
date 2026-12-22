@@ -436,7 +436,7 @@ public sealed partial class MainForm
             Add(_dpActive);
             foreach (var l in lists) Add(l.Mods.Select(e => e.Id));
             foreach (var i in instances) Add(_dpGame.ReadActiveMods(i.Apply(usual, _dpGame, steam)));
-            foreach (var save in Saves.List(_dpGame, usual).Take(10)) Add(save.Mods.Mods.Select(e => e.Id));
+            foreach (var save in Saves.List(_dpGame, usual, max: 10)) Add(save.Mods.Mods.Select(e => e.Id));
             // A modlist from a collection may name items by Workshop id only.
             var byWorkshop = scan.Mods.Where(m => m.WorkshopId != null).GroupBy(m => m.WorkshopId!).ToDictionary(g => g.Key, g => g.First().Key);
             foreach (var l in lists) foreach (var e in l.Mods) if (e.WorkshopId != null && byWorkshop.TryGetValue(e.WorkshopId, out var k)) used.Add(k);
@@ -695,7 +695,7 @@ public sealed partial class MainForm
     {
         if (!_s.DropPodSaveBackups || _dpScan is not { } scan) return true;
         SaveInfo? newest;
-        try { newest = Saves.List(_dpGame, scan.Install).FirstOrDefault(); }
+        try { newest = Saves.List(_dpGame, scan.Install, max: 1).FirstOrDefault(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
         var active = ActiveFromGame();
         if (newest == null || SaveBackups.Risk(newest, active, scan, _dpGame) is not { } risk) return true;
