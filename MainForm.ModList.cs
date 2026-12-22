@@ -290,10 +290,15 @@ public sealed partial class MainForm
             : "Rolling back needs a git repo and git packaging, to get the old files back");
         list.SelectedIndexChanged += (_, _) => again.Enabled = canRollBack && !_busy && list.SelectedItems.Count == 1 && list.SelectedIndices[0] > 0;
         (string Ref, string Version, string Note)? chosen = null;
-        again.Click += (_, _) =>
+        again.Click += async (_, _) =>
         {
             if (list.SelectedItems.Count != 1 || list.SelectedItems[0].Tag is not UploadEntry e) return;
-            var found = GitOps.FindUpload(_s.RepoPath, m.Folder, e.Version, e.Time);
+            var repo = _s.RepoPath;
+            again.Enabled = false;
+            (string Ref, string Source)? found;
+            try { found = await Task.Run(() => GitOps.FindUpload(repo, m.Folder, e.Version, e.Time)); }
+            finally { if (!f.IsDisposed) again.Enabled = true; }
+            if (f.IsDisposed) return;
             if (found is not { } at) { MessageBox.Show(f, "git has no commit from the time of that upload, so it cannot be uploaded again.", Text); return; }
             var ask = $"Upload {m.Name} {e.Version} again from {at.Source}?\n\nSubscribers get those files with the note \"rolled back\". " +
                       "The working folder is not changed; raise the version afterwards for the next real update.";

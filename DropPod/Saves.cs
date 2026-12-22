@@ -18,10 +18,12 @@ public sealed record SaveDiff(List<ModlistEntry> Missing, List<ModlistEntry> Ina
 /// <summary>Compares saves with the active mods, and lists a folder's saves newest first.</summary>
 public static class Saves
 {
-    public static List<SaveInfo> List(IGameModule game, GameInstall install, CancellationToken ct = default)
+    /// <param name="max">Read only this many of the newest saves (by file date), so asking for the newest save doesn't open every autosave.</param>
+    public static List<SaveInfo> List(IGameModule game, GameInstall install, CancellationToken ct = default, int max = int.MaxValue)
     {
         var list = new List<SaveInfo>();
-        foreach (var f in game.SaveFiles(install))
+        static DateTime Written(string f) { try { return File.GetLastWriteTime(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return default; } }
+        foreach (var f in game.SaveFiles(install).OrderByDescending(Written).Take(max))
         {
             ct.ThrowIfCancellationRequested();
             list.Add(game.ReadSave(f));

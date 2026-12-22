@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.3.2
+
+Smoother: the window no longer stops responding during long jobs.
+
+- **Uploads keep the window alive.** Building and checking a package (copying or unzipping the mod, hashing its
+  files, the secret and DLL checks, comparing with the last upload, keeping a zip of it) runs in the background, so the
+  progress bar moves and Cancel works while a big mod is packaged. Committing and tagging around an upload, and the
+  version check of each mod's commits before the confirm window, run in the background too.
+- **No more hang on a git warning flood.** Reading the mods folder could wait forever when git printed many warnings
+  (for example line-ending warnings on lots of changed files); git's output is now read in full, with a time limit.
+- **Ticking many mods at once is instant.** Selecting hundreds of rows in the Drop Pod and pressing Space ticks them
+  all, then counts and checks the list once, and is one step for Undo.
+- **Play starts sooner.** The save-backup check before starting the game reads only the newest save, not every
+  autosave.
+- **Compatibility grid opens without a stall.** Checking whether each tested mod changed since its test runs in the
+  background.
+
 ## 2.3.1
 
 - **The installer says Modwright.** The Setup.exe is now `Modwright-<version>-Setup.exe`, and the installer, the Start

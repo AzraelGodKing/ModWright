@@ -48,7 +48,7 @@ public sealed partial class MainForm
         if (!test && rollback == null && _s.DescriptionSync != DescriptionSync.Never && Directory.Exists(_s.RepoPath)) await OfferDescriptionsAsync(picked);
         var gitPackaging = RepoIsGit;
         var gitRef = rollback?.Ref ?? (_s.RefFor(_s.RepoPath) is { Length: > 0 } fromRef ? fromRef : null);
-        if (gitRef != null && gitPackaging && !GitOps.RefExists(_s.RepoPath, gitRef))
+        if (gitRef != null && gitPackaging && !await Task.Run(() => GitOps.RefExists(_s.RepoPath, gitRef)))
         {
             ShowOptions(_packageRef);
             MessageBox.Show(this, $"\"{gitRef}\" is not a branch, tag or commit in this repo, so nothing can be packaged from it. Change Upload from under Options > Uploading.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -95,7 +95,7 @@ public sealed partial class MainForm
             commitFirst = confirm.CommitFirst;
         }
 
-        if (commitFirst && !CommitBeforeUpload(picked.Where(m => m.Dirty).ToList())) return;
+        if (commitFirst && !await CommitBeforeUploadAsync(picked.Where(m => m.Dirty).ToList())) return;
 
         if (_s.BuildFor(_s.RepoPath) is { Length: > 0 } build)
         {
@@ -180,7 +180,8 @@ public sealed partial class MainForm
         var logFrom = _logLines.Count;
         var started = DateTime.Now;
         Append($"{(dry ? "Dry run" : "Upload")} of {picked.Count} mod{(picked.Count == 1 ? "" : "s")} started.", LogKind.Note);
-        var uploadedCommit = gitPackaging ? ModScanner.Git(_s.RepoPath, $"rev-parse {gitRef ?? "HEAD"}^{{commit}}").Trim() : "";
+        var repo = _s.RepoPath;
+        var uploadedCommit = gitPackaging ? (await Task.Run(() => ModScanner.Git(repo, $"rev-parse {gitRef ?? "HEAD"}^{{commit}}"))).Trim() : "";
         string NoteSent(ModInfo m) => edited.TryGetValue(m.Dir, out var n) ? n : notes[m.Dir];
         List<BatchItem> results;
         _clock.Start();
@@ -220,7 +221,7 @@ public sealed partial class MainForm
         if (_s.NotifyWhenDone)
             Notify.IfInBackground(this, (dry ? "Dry run finished" : test ? "Test upload finished" : "Upload finished") + (allOk ? "" : " with problems"),
                 counts + (picked.Count <= 3 ? ": " + string.Join(", ", picked.Select(m => m.Name)) : ""), allOk);
-        var tagged = !dry && !test ? AfterUploadGit(results, uploadedCommit) : new List<string>();
+        var tagged = !dry && !test ? await AfterUploadGitAsync(results, uploadedCommit) : new List<string>();
         if (_s.PushTags && tagged.Count > 0)
         {
             Append($"Pushing {string.Join(", ", tagged)}...", LogKind.Note);
@@ -392,11 +393,13 @@ public sealed partial class MainForm
     }
 
     /// <summary>Commits each mod folder's changes (git packaging uploads only HEAD). False, after saying why, when git refused.</summary>
-    bool CommitBeforeUpload(List<ModInfo> mods)
+    async Task<bool> CommitBeforeUploadAsync(List<ModInfo> mods)
     {
+        var repo = _s.RepoPath;
         foreach (var m in mods)
         {
-            var error = GitOps.CommitPaths(_s.RepoPath, new[] { m.RelPath }, $"{m.Name} {m.Version}");
+            // git can be slow here (hooks, commit signing), so the window keeps drawing while it works.
+            var error = await Task.Run(() => GitOps.CommitPaths(repo, new[] { m.RelPath }, $"{m.Name} {m.Version}"));
             if (error != null)
             {
                 Append($"Could not commit {m.Name}: {error}", LogKind.Error);
@@ -413,9 +416,10 @@ public sealed partial class MainForm
     /// After an upload in a git repo: offers to commit the id files of newly created items (so they are never created
     /// twice), and tags what was uploaded when that option is on.
     /// </summary>
-    List<string> AfterUploadGit(List<BatchItem> results, string uploaded)
+    async Task<List<string>> AfterUploadGitAsync(List<BatchItem> results, string uploaded)
     {
         var tagged = new List<string>();
+        var repo = _s.RepoPath;
         if (!RepoIsGit) return tagged;
         var created = results.Where(r => r.Status == BatchStatus.Created).ToList();
         if (created.Count > 0)
@@ -442,7 +446,7 @@ public sealed partial class MainForm
             if (commit)
             {
                 var names = string.Join(", ", created.Select(r => r.Mod.Name));
-                var error = GitOps.CommitPaths(_s.RepoPath, files, $"Add Workshop ID for {names}");
+                var error = await Task.Run(() => GitOps.CommitPaths(repo, files, $"Add Workshop ID for {names}"));
                 Append(error == null ? $"Committed the Workshop ID file for {names}." : "Could not commit the Workshop ID: " + error, error == null ? LogKind.Ok : LogKind.Error);
             }
         }
@@ -451,7 +455,8 @@ public sealed partial class MainForm
         foreach (var r in results.Where(r => r.Status is BatchStatus.Uploaded or BatchStatus.Created))
         {
             var tag = GitOps.TagName(r.Mod.Folder, r.Version);
-            var result = GitOps.Tag(_s.RepoPath, tag, $"{r.Mod.Name} {r.Version} uploaded to Steam Workshop item {r.WorkshopId}", uploaded.Length > 0 ? uploaded : "HEAD");
+            var message = $"{r.Mod.Name} {r.Version} uploaded to Steam Workshop item {r.WorkshopId}";
+            var result = await Task.Run(() => GitOps.Tag(repo, tag, message, uploaded.Length > 0 ? uploaded : "HEAD"));
             if (result == null) { Append($"Tagged {tag}.", LogKind.Ok); tagged.Add(tag); }
             else if (result == "exists") { Append($"Tag {tag} already exists; left as it is.", LogKind.Note); tagged.Add(tag); }
             else Append($"Could not tag {tag}: {result}", LogKind.Warn);
